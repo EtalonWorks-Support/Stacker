@@ -78,7 +78,6 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   figures here are measurements, with no pass or fail attached.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
-- No all-sky star table is published yet, so `psf-stack-fetch` has nothing to download by default.
 - Memory and temporary disk grow with the frame size and count: for 50 lights of 26 megapixels, expect about 7 GB of
   memory and 10 GB of temporary disk. `--dry-run` states both.
 
@@ -129,8 +128,11 @@ psf-stack ... --catalogue stars/
 | `n60` | 60 to 90 | 0.07 GB |
 
 The stacker reads every band the field reaches into, and names any that is missing, with the command that gets it (a
-dry run does this before any work). **No table is published yet**, so the command says that none is available, unless
-given `--url` and `--sha256` for a list of bands. It keeps a file only if its SHA-256 matches, overwrites nothing, leaves
+dry run does this before any work). `psf-stack-fetch` downloads from the
+[star catalogue release](https://github.com/EtalonWorks-Support/Stacker/releases/tag/star-catalog-v1) (version 1.0,
+about 1 GB for the whole sky, 3,000 stars per square degree at most), or from another list of bands given with `--url`
+and `--sha256`. The catalogue has its own version, which the run report records; Stacker reads catalogue format 1 and
+says so plainly of any other. It keeps a file only if its SHA-256 matches, overwrites nothing, leaves
 no part file behind, and skips what is already there. A run that fails part way keeps the bands already checked, so that
 running it again takes only the rest. It takes `--json`, and exits 0, 5 (no usable address, checksum or
 place) or 7 (a download or a file). It is the only part of the package that uses the network.
@@ -355,7 +357,12 @@ Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
 `psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 EtalonWorks LLC (see [NOTICE](NOTICE)).
 The licence does not grant any right to the EtalonWorks name or logos. Contributions are accepted under the same licence.
 
-**No release yet.** There are no tags, packages or prebuilt star files; install from a checkout.
+**No software release yet.** There are no version tags or packages of Stacker; install from a checkout.
+
+**Which licence covers what.** The code in this repository is under Apache 2.0. The star catalogue files published as
+the separate `star-catalog-v1` release are dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/); they come from the public-domain 2MASS All-Sky Point
+Source Catalog, selected and repackaged by EtalonWorks LLC without endorsement by NASA or Caltech.
 
 The tool needs no Gaia data. The table meant for use is the 2MASS Point Source Catalog. The package imports nothing outside itself but NumPy, SciPy,
 Astropy and drizzle (all BSD-3).

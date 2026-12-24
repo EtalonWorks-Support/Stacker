@@ -34,6 +34,7 @@ from astropy.table import Table, vstack
 _ROW = np.dtype([("ra", ">i4"), ("dec", ">i4"), ("j_m", ">i2")])
 _COLUMNS = (("ra", "J", 1e-6), ("dec", "J", 1e-6), ("j_m", "I", 1e-3))     # name, FITS form and scale
 _DEGREE = 1_000_000          # microdegrees
+FORMAT = 1                   # the version of this layout: a released file says CATFMT, a table of one's own need not
 # the files a released table comes in, named for their lower edge, south to north
 BANDS = {"s90": (-90, -60), "s60": (-60, -30), "s30": (-30, 0), "n00": (0, 30), "n30": (30, 60), "n60": (60, 90)}
 
@@ -50,6 +51,9 @@ def band_of(path) -> float | None:
         header = hdul[1].header if len(hdul) > 1 else {}
         if "SKYBAND" not in header:
             return None
+        if header.get("CATFMT", FORMAT) != FORMAT:
+            raise LayoutError(f"{path} is a star catalogue of format {header['CATFMT']}; this Stacker reads format "
+                              f"{FORMAT}: update Stacker, or get a catalogue of format {FORMAT}")
         found = tuple((header.get(f"TTYPE{n}"), header.get(f"TFORM{n}"), header.get(f"TSCAL{n}")) for n in (1, 2, 3))
         if header["NAXIS1"] != _ROW.itemsize or found != _COLUMNS:
             raise LayoutError(f"{path} says it is a sorted sky table but does not have that layout "
@@ -78,6 +82,19 @@ def _files(path) -> list:
         if low < high:
             raise LayoutError(f"two tables cover the same declinations: {one.name} and {other.name}; keep one of them")
     return found
+
+
+def version(path) -> dict | None:
+    """The catalogue name, version and format that the sorted table or folder of bands at ``path`` declares."""
+    found = []
+    for file, _, _ in _files(path):
+        header = fits.getheader(file, 1)
+        if "CATVER" in header:
+            found.append((str(header.get("CATALOG", "")), str(header["CATVER"]), int(header.get("CATFMT", FORMAT))))
+    if not found:
+        return None
+    names, versions, formats = (sorted(set(column)) for column in zip(*found))
+    return {"name": ", ".join(names), "version": ", ".join(versions), "format": formats[0]}
 
 
 def check_cover(path, regions) -> None:

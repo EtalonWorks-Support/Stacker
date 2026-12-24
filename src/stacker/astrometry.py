@@ -100,6 +100,11 @@ def check_cover(path, regions) -> None:
         raise AstrometryError(str(error)) from error
 
 
+def catalogue_version(path) -> dict | None:
+    """The name, version and format a released sorted sky table declares; None for any other catalogue."""
+    return catalogue.version(path) if is_sorted_table(path) else None
+
+
 def read_table(path, near=None) -> Table:
     """The catalogue file at ``path``: any table Astropy reads, and IRSA's ``.tbl`` (IPAC) files.
 

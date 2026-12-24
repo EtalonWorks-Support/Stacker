@@ -31,11 +31,11 @@ import urllib.request
 from pathlib import Path
 
 from . import stopping
-from .catalogue import BANDS
+from .catalogue import BANDS, FORMAT
 
-# the address and checksum of the published list of bands; None until a table is published
-URL: str | None = None
-SHA256: str | None = None
+# the address and checksum of the published list of bands: the catalogue's own release, apart from Stacker's
+URL: str | None = "https://github.com/EtalonWorks-Support/Stacker/releases/download/star-catalog-v1/bands.json"
+SHA256: str | None = "82999c5c0456bb9adc6c4a576363e1b747bb6cdd7acfc5f79dc896a4bd62fb33"
 
 MIN_ALTITUDE = 20.0  # degrees above the horizon a field must reach for its band to be worth having
 _CHUNK = 1 << 20
@@ -98,15 +98,26 @@ def _read(url: str, limit: int) -> bytes:
         raise OSError(f"the download of {url} broke off: {error!r}") from error
 
 
-def _listed(url: str, sha256: str) -> dict:
-    """The bands the list at ``url`` offers: name to its file's address, size and checksum."""
+def _listed(url: str, sha256: str) -> tuple[dict, dict]:
+    """The bands the list at ``url`` offers: name to its file's address, size and checksum; and what the list says of
+    the catalogue."""
     data = _read(url, _LIST_LIMIT)
     found = hashlib.sha256(data).hexdigest()
     if found != sha256:
         raise OSError(f"the list of bands has the SHA-256 {found}, not {sha256}; nothing was downloaded")
     try:
+        listing = json.loads(data)
+        if listing.get("format", FORMAT) != FORMAT:
+            raise OSError(f"the catalogue at {url} is of format {listing['format']}; this Stacker reads format "
+                          f"{FORMAT}: update Stacker; nothing was downloaded")
+        about = {}
+        if "version" in listing:
+            about["catalog"] = {"name": str(listing.get("catalog", "")), "version": str(listing["version"]),
+                                "format": FORMAT}
+        if "credit" in listing:
+            about["credit"] = str(listing["credit"])
         bands = {}
-        for name, entry in json.loads(data)["bands"].items():
+        for name, entry in listing["bands"].items():
             file = entry["file"]
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", file):
                 raise ValueError(f"not a plain file name: {file!r}")
@@ -116,7 +127,7 @@ def _listed(url: str, sha256: str) -> dict:
             raise ValueError("it lists none")
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise OSError(f"{url} is not a usable list of bands: {error!r}") from error
-    return bands
+    return bands, about
 
 
 def _digest(path: Path) -> str:
@@ -184,7 +195,7 @@ def _get(args) -> dict:
     wanted = None
     if args.latitude is not None:
         wanted = bands_for(args.latitude, MIN_ALTITUDE if args.min_altitude is None else args.min_altitude)
-    listed = _listed(url, sha256)
+    listed, about = _listed(url, sha256)
     if wanted is None:
         wanted = [name for name in BANDS if args.all or name in args.bands]
     absent = [name for name in wanted if name not in listed]
@@ -205,7 +216,8 @@ def _get(args) -> dict:
             kept = ", ".join(Path(band["path"]).name for band in done)
             raise OSError(f"{error}; checked and kept: {kept}; run again for the rest") from error
         done.append({"band": name, "path": str(path), "bytes": path.stat().st_size, "downloaded": downloaded})
-    return {"status": "ok", "folder": str(out), "bytes": sum(band["bytes"] for band in done), "bands": done}
+    return {"status": "ok", "folder": str(out), "bytes": sum(band["bytes"] for band in done), "bands": done,
+            **about}
 
 
 def main(argv=None) -> int:
@@ -240,6 +252,10 @@ def main(argv=None) -> int:
         for band in result["bands"]:
             print(f"{band['path']}: {band['bytes'] / 1e9:.2f} GB, "
                   f"{'downloaded' if band['downloaded'] else 'already there'}, SHA-256 checked")
+        if "catalog" in result:
+            print(f"star catalogue {result['catalog']['name']} version {result['catalog']['version']}")
+        if "credit" in result:
+            print(result["credit"])
     return 0
 
 

@@ -55,6 +55,10 @@ class StackError(ValueError):
     """The inputs cannot be stacked."""
 
 
+class HeaderError(StackError):
+    """A frame lacks a header the run needs."""
+
+
 @dataclass
 class _Frame:
     raw: frames.RawFrame
@@ -204,6 +208,22 @@ class _Inputs:
     not_checked: list     # headers no frame carries
 
 
+def _need(found, *keys) -> None:
+    for frame in found:
+        for key in keys:
+            if key not in frame.header:
+                raise HeaderError(f"{frame.path}: no {key} header")
+
+
+def _check_size(found) -> None:
+    """Refuse frames that are not all of the first one's size."""
+    sizes = [(f, (f.header.get("NAXIS1"), f.header.get("NAXIS2"))) for f in found]
+    for frame, size in sizes:
+        if size != sizes[0][1]:
+            raise StackError(f"{frame.path}: size {size[0]} x {size[1]}, but {sizes[0][0].path.name} is "
+                             f"{sizes[0][1][0]} x {sizes[0][1][1]}")
+
+
 def _value(header, key):
     """A header value in a comparable form: ``"125"`` and ``125`` are the same gain."""
     value = header.get(key)
@@ -260,8 +280,11 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
+    _need(science, "EXPOSURE")
     wanted = {float(f.header["EXPOSURE"]) for f in science}
-    dark_frames = [f for f in frames.scan(darks, imagetyp="DARK") if float(f.header["EXPOSURE"]) in wanted]
+    all_darks = frames.scan(darks, imagetyp="DARK")
+    _need(all_darks, "EXPOSURE")
+    dark_frames = [f for f in all_darks if float(f.header["EXPOSURE"]) in wanted]
     missing = sorted(wanted - {float(f.header["EXPOSURE"]) for f in dark_frames})
     if missing:
         raise StackError(f"no darks of {', '.join(f'{e:g} s' for e in missing)}")
@@ -290,6 +313,7 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
     missing = [name for name, found in flats_by_filter.items() if not found]
     if missing:
         raise StackError(f"no flats for {', '.join(missing)}")
+    _check_size([*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)])
     darks_by_exposure = {e: [f.path for f in dark_frames if float(f.header["EXPOSURE"]) == e] for e in sorted(wanted)}
     return _Inputs(by_filter, flats_by_filter, darks_by_exposure, [f.path for f in bias_frames],
                    excluded or [], checked, not_checked)
@@ -319,12 +343,12 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance)
     by_filter = found.lights
     for frame in (f for members in by_filter.values() for f in members):
+        _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
         for key in _LIGHT_NUMBERS:
             try:
                 float(frame.header[key])
             except ValueError:
                 raise StackError(f"{frame.path}: {key} is not a number: {frame.header[key]!r}") from None
-        frame.header["DATE-OBS"]
     if settings.reference_filter is not None and settings.reference_filter not in by_filter:
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")

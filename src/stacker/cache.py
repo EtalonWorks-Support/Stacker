@@ -55,7 +55,10 @@ class Cache:
         made = build()
         self.folder.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f".{path.stem}.{os.getpid()}.npy")  # appears whole or not at all
-        np.save(partial, made)
-        os.replace(partial, path)
+        try:
+            np.save(partial, made)
+            os.replace(partial, path)
+        finally:
+            partial.unlink(missing_ok=True)  # still there only when the write failed
         self.built.append(name)
         return made

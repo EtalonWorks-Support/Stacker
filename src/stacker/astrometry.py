@@ -93,7 +93,12 @@ def read_table(path, near=None) -> Table:
     Of a sorted sky table (``catalogue``) only the stars in the region ``near``, ``(ra, dec, radius)``, are read."""
     if near is not None and is_sorted_table(path):
         return catalogue.read_cone(path, *near)
-    return Table.read(path, format="ascii.ipac") if str(path).lower().endswith(".tbl") else Table.read(path)
+    try:
+        return Table.read(path, format="ascii.ipac") if str(path).lower().endswith(".tbl") else Table.read(path)
+    except OSError:
+        raise
+    except Exception as error:  # Astropy's readers raise many kinds for a file that is not a table
+        raise AstrometryError(f"{path}: cannot read the star table: {error}") from error
 
 
 def _numbers(table, name: str) -> np.ndarray:

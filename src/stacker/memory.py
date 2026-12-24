@@ -21,7 +21,7 @@ _STRIP = 4 * 258  # bytes a pixel of one strip of one frame takes, per pixel of 
 def peak_bytes(width: int, height: int, *, lights: int, calibration: int, rejection: str = "noise-model") -> int:
     """The most memory a run holds at once, not counting files mapped from disk, which the system can drop and read
     again. ``lights`` is the number in the filter with the most and ``calibration`` the number of frames in the largest
-    set of bias, dark or flat frames. The coefficients were fitted to measured runs of 26 MP frames."""
+    set of bias, dark or flat frames. The coefficients were fitted to measured runs."""
     pixels, strip = width * height, width * _STRIP
     workers = _PROGRAM + 4 * 25 * pixels                  # four frames calibrated at once
     masters = _PROGRAM + calibration * (2 * pixels + 3 * strip)   # the raw stack and its clipped mean

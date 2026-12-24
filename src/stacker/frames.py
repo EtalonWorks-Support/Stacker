@@ -44,7 +44,10 @@ def scan(sources, *, imagetyp: str, obj: str | None = None) -> list[RawFrame]:
             paths.append(source)
     found = []
     for path in sorted(set(paths)):
-        header = fits.getheader(path)
+        try:
+            header = fits.getheader(path)
+        except OSError as error:
+            raise OSError(f"{path}: {error}") from error
         if str(header.get("IMAGETYP", "")).strip().upper() != imagetyp:
             continue
         if obj is not None and str(header.get("OBJECT", "")).strip() != obj:

@@ -34,7 +34,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - For each filter a master, a variance map, a coverage map and a pixel mask (FITS), and one JSON report with the inputs, the settings,
   each frame's weight and rejected fraction, and the frames left out and why.
 - Settings from flags or a JSON file (`--config`); each run states every setting beside its default.
-- No network calls; nothing is overwritten; a run that fails leaves no outputs.
+- No network calls; nothing is overwritten; a run that fails leaves no outputs (masters kept with `--cache` stay).
 - An exit status of its own for each kind of failure ([below](#for-agents)).
 
 ### Limits today
@@ -65,9 +65,8 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
 - The tool does not fetch the star table itself and no fetch script is included yet.
-- A run of 48 frames of 26 megapixels held up to about 7 GB of memory, and 11 GB counting the temporary files mapped
-  into it, which the system can drop. It needs temporary disk of 4 bytes a pixel for every light, and as much again for
-  the filter with the most: about 10 GB for those 48. `--dry-run` states both.
+- Memory and temporary disk grow with the frame size and count: for 50 lights of 26 megapixels, expect about 7 GB of
+  memory and 10 GB of temporary disk. `--dry-run` states both.
 
 ## Install
 
@@ -106,7 +105,7 @@ The headers give the units (`BUNIT`), the summed exposure of the frames combined
 half of those frames; 4, masked as a satellite trail in a frame; 8, no frame left.
 
 With `--cache folder` the master bias, darks and flats are kept there, and a later run reads them in place of building
-them: on 50 darks, 50 bias frames and 25 flats of 26 megapixels that saved about a minute and a half. A master is
+them, which with tens of calibration frames saves a minute or more. A master is
 rebuilt when any of its frames differs in path, size or time of change, or when the code that builds it or NumPy changes.
 The folder is never cleared by the tool.
 
@@ -174,20 +173,20 @@ psf-stack ... --json             # one JSON object on standard output; progress 
 With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean
 rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, and then the astrometry
 (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames,
-outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs of
-26 megapixel frames. A failure is `{"status": "error", "code": ..., "message": ...}`, and the
+outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs.
+A failure is `{"status": "error", "code": ..., "message": ...}`, and the
 exit status says which kind it was, with or without `--json`:
 
 | Exit status | Code | Meaning |
 | --: | :-- | :-- |
 | 0 | | done |
-| 1 | `internal` | anything unforeseen, such as a damaged file or running out of memory; a traceback is on standard error |
+| 1 | `internal` | anything unforeseen, such as running out of memory or a frame cut short; a traceback is on standard error |
 | 2 | | the command line cannot be read; usage is printed, never JSON |
 | 3 | `inputs` | the frames cannot be stacked: missing or mismatched calibration frames, too few usable lights, or an output that exists already |
 | 4 | `astrometry` | the star table cannot be used, or no plate solution is firmly supported |
 | 5 | `settings` | a tuning input or the `--config` file cannot be used |
 | 6 | `header` | a FITS header or a table column that is needed is missing |
-| 7 | `io` | a file or folder cannot be read or written |
+| 7 | `io` | a file or folder cannot be read or written, or is not a FITS file |
 
 A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
 whether frames will register or the field will plate-solve.

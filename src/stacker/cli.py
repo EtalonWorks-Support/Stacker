@@ -39,7 +39,7 @@ _OTHERS = {
 # one exit status for each kind of failure, so a caller can act without reading the message
 _EXITS = {
     "ok": (0, "done, or a dry run that found nothing in the way"),
-    "internal": (1, "anything unforeseen, such as a damaged file or running out of memory; a traceback is on "
+    "internal": (1, "anything unforeseen, such as running out of memory or a frame cut short; a traceback is on "
                     "standard error"),
     "usage": (2, "the command line cannot be read; usage is printed, never JSON"),
     "inputs": (3, "the frames cannot be stacked: missing or mismatched calibration frames, too few usable lights, "
@@ -47,7 +47,7 @@ _EXITS = {
     "astrometry": (4, "the star table cannot be used, or no plate solution is firmly supported"),
     "settings": (5, "a tuning input or the --config file cannot be used"),
     "header": (6, "a FITS header or a table column that is needed is missing"),
-    "io": (7, "a file or folder cannot be read or written"),
+    "io": (7, "a file or folder cannot be read or written, or is not a FITS file"),
 }
 
 
@@ -75,6 +75,8 @@ def _description(parser) -> dict:
                         for suffix, holds, unit in pipeline.OUTPUTS]
                        + [{"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
+            "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
+                            "and '-' becomes '_'; a frame with no filter name gives NoFilter",
             "mask_bits": [{"bit": bit, "header_key": key, "meaning": meaning.removeprefix("bit: ")}
                           for bit, key, meaning in pipeline.MASK_KEYS],
             "exit_statuses": [{"code": code, "status": status, "meaning": meaning}
@@ -137,7 +139,7 @@ def main(argv=None) -> int:
 
 
 def _code(error) -> str:
-    for kind, code in ((pipeline.StackError, "inputs"), (astrometry.AstrometryError, "astrometry"),
+    for kind, code in ((pipeline.HeaderError, "header"), (pipeline.StackError, "inputs"), (astrometry.AstrometryError, "astrometry"),
                        (settings.SettingsError, "settings")):
         if isinstance(error, kind):
             return code

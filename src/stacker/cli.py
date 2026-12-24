@@ -168,10 +168,11 @@ def _summary(report: dict, out) -> dict:
         filters[name] = {"master": found["master"], "frames_used": len(rejected),
                          "rejected_fraction": sum(rejected) / len(rejected), "median_noise": found["median_noise"],
                          "trails": len(found["trail_check"]),
-                         "trails_passing": sum(check["passes"] is True for check in found["trail_check"])}
+                         "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
+                         **({"autocrop": found["autocrop"]} if "autocrop" in found else {})}
     return {"status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],
-            **({"calibration_cache": report["calibration_cache"]} if "calibration_cache" in report else {})}
+            **({key: report[key] for key in ("autocrop", "calibration_cache") if key in report})}
 
 
 def _describe_plan(plan: dict) -> str:

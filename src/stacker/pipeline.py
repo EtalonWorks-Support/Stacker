@@ -514,6 +514,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         if settings.autocrop:
             try:
                 report["autocrop"] = _write_cropped(temporary, obj, by_filter, keep_rectangle)
+                for name, found_here in report["filters"].items():
+                    found_here["autocrop"] = str(out / master_name(obj, name, "_autocrop"))
             except ValueError as error:
                 raise StackError(f"autocrop: {error}") from error
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
@@ -539,8 +541,8 @@ def _write_cropped(temporary: Path, obj: str, names, keep: np.ndarray) -> dict:
             header, data = full[0].header.copy(), full[0].data[rows, columns]
             header["CRPIX1"] -= columns.start
             header["CRPIX2"] -= rows.start
-            header["CROPX0"] = (columns.start, "first column of the full master kept here")
-            header["CROPY0"] = (rows.start, "first row of the full master kept here")
+            header["CROPX0"] = (columns.start, "first column of the full master kept, from 0")
+            header["CROPY0"] = (rows.start, "first row of the full master kept, from 0")
             fits.writeto(temporary / master_name(obj, name, "_autocrop"), data, header)
     return {"x0": columns.start, "y0": rows.start, "width": columns.stop - columns.start,
             "height": rows.stop - rows.start}

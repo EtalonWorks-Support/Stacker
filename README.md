@@ -188,7 +188,8 @@ The report gives each frame's weight and star width, and the master's header the
 
 Registered frames leave uneven edges, with `NaN` where no frame has data. With `autocrop`, each filter also gets
 `{object}_{filter}_autocrop.fits`: the largest upright rectangle that at least half the frames of every filter cover, the
-same one for all filters, with the sky coordinates moved to match and `CROPX0`, `CROPY0` saying where it starts. The full
+same one for all filters (found to 4 px), with the sky coordinates moved to match and `CROPX0`, `CROPY0` saying where it
+starts in the full master, counted from 0. The full
 master, and its variance, coverage and mask, are written as before.
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the

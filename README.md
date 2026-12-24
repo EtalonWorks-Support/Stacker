@@ -65,7 +65,9 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
 - The tool does not fetch the star table itself and no fetch script is included yet.
-- A large run needs about 15 GB of memory and about 15 GB of temporary disk.
+- A run of 48 frames of 26 megapixels held up to about 7 GB of memory, and 11 GB counting the temporary files mapped
+  into it, which the system can drop. It needs temporary disk of 4 bytes a pixel for every light, and as much again for
+  the filter with the most: about 10 GB for those 48. `--dry-run` states both.
 
 ## Install
 
@@ -102,6 +104,11 @@ and the astrometric residual. Nothing is overwritten.
 The headers give the units (`BUNIT`), the summed exposure of the frames combined (`TOTALEXP`) and the software version
 (`SWCREATE`). The mask holds bits: 1, saturated in a frame covering the pixel; 2, replaced as a hot pixel in more than
 half of those frames; 4, masked as a satellite trail in a frame; 8, no frame left.
+
+With `--cache folder` the master bias, darks and flats are kept there, and a later run reads them in place of building
+them: on 50 darks, 50 bias frames and 25 flats of 26 megapixels that saved about a minute and a half. A master is
+rebuilt when any of its frames differs in path, size or time of change, or when the code that builds it or NumPy changes.
+The folder is never cleared by the tool.
 
 A run is refused when the darks or bias differ from the lights in gain, offset, binning or readout mode. A light whose
 sensor temperature is more than `temperature_tolerance` from the darks' is left out, with the reason in the report, and
@@ -167,7 +174,8 @@ psf-stack ... --json             # one JSON object on standard output; progress 
 With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean
 rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, and then the astrometry
 (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames,
-outputs and `temporary_disk_bytes` instead. A failure is `{"status": "error", "code": ..., "message": ...}`, and the
+outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs of
+26 megapixel frames. A failure is `{"status": "error", "code": ..., "message": ...}`, and the
 exit status says which kind it was, with or without `--json`:
 
 | Exit status | Code | Meaning |
@@ -199,9 +207,10 @@ guesswork.
 | Self-describing | the settings, their ranges and the output layout available as data |
 | Checkable quality | per-master measures in the summary, so an agent can judge a result without opening images |
 
-The first is built (above); the fourth except for the memory estimate (a dry run names the first thing missing);
-of the third, the exit statuses, with messages that name the file but not yet always the fix; and the sixth
-(`--describe`). Each master's noise and trail counts are a start on the last. The rest are not built.
+The first is built (above); the fourth (a dry run names the first thing missing); of the third, the exit statuses, with
+messages that name the file but not yet always the fix; of the fifth, the calibration masters (`--cache`), not the
+registered frames; and the sixth (`--describe`). Each master's noise and trail counts are a start on the last. The
+second is not built.
 
 ## Acknowledgement
 

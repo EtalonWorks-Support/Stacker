@@ -68,6 +68,8 @@ def _description(parser) -> dict:
         described.append(entry)
     return {"version": __version__,
             "inputs": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions if a.required],
+            "options": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions
+                        if not a.required and a.dest not in settings.NAMES + ("help",)],
             "settings": described,
             "outputs": [{"file": f"{{object}}_{{filter}}{suffix}.fits", "holds": holds, "unit": unit}
                         for suffix, holds, unit in pipeline.OUTPUTS]
@@ -98,6 +100,7 @@ def main(argv=None) -> int:
     parser.add_argument("--bias", required=True, help="folder of bias frames")
     parser.add_argument("--catalogue", required=True, help="star table of the field: 2MASS (ra, dec, j_m), or UCAC4 or Gaia DR3 columns")
     parser.add_argument("--out", required=True, help="folder for the masters and the report")
+    parser.add_argument("--cache", help="folder that keeps the calibration masters, so a later run need not build them")
     parser.add_argument("--json", action="store_true",
                         help="print one JSON object on standard output; progress goes to standard error")
     parser.add_argument("--dry-run", action="store_true",
@@ -117,7 +120,7 @@ def main(argv=None) -> int:
             chosen = settings.load(args.config, {name: getattr(args, name) for name in settings.NAMES})
             print(settings.describe(chosen), flush=True)
             inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias],
-                          catalogue=args.catalogue, out=args.out, settings=chosen)
+                          catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache)
             result = pipeline.plan(**inputs) if args.dry_run else pipeline.run(**inputs)
     except (pipeline.StackError, astrometry.AstrometryError, settings.SettingsError, OSError) as error:
         return _fail(args, _code(error), str(error))
@@ -158,7 +161,8 @@ def _summary(report: dict, out) -> dict:
                          "trails": len(found["trail_check"]),
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"])}
     return {"status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
-            "astrometry": report["astrometry"], "excluded": report["excluded"]}
+            "astrometry": report["astrometry"], "excluded": report["excluded"],
+            **({"calibration_cache": report["calibration_cache"]} if "calibration_cache" in report else {})}
 
 
 def _describe_plan(plan: dict) -> str:
@@ -167,7 +171,8 @@ def _describe_plan(plan: dict) -> str:
     lines.append(f"{plan['bias']} bias frames")
     lines += [f"left out: {e['file']}: {e['reason']}" for e in plan["excluded"]]
     lines.append(f"{len(plan['outputs'])} files would be written; about "
-                 f"{plan['temporary_disk_bytes'] / 1e9:.1f} GB of temporary disk")
+                 f"{plan['temporary_disk_bytes'] / 1e9:.1f} GB of temporary disk and "
+                 f"{plan['peak_memory_bytes'] / 1e9:.1f} GB of memory")
     return "\n".join(lines)
 
 

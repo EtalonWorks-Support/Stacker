@@ -30,7 +30,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, calibrate, combine, frames, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, frames, memory, register, stars, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -304,12 +304,18 @@ class _Prepared:
     table: object          # the star table, or None for a sorted sky table, read once the pointing is known
 
 
-def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings) -> _Prepared:
+def _check_writable(folder: Path) -> None:
+    """Refuse a folder that could not be made or written to, without making it."""
+    nearest = next(p for p in (folder, *folder.absolute().parents) if p.exists())
+    if not nearest.is_dir() or not os.access(nearest, os.W_OK | os.X_OK):
+        raise OSError(f"cannot write in {folder}: {nearest} is not a folder that can be written to")
+
+
+def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) -> _Prepared:
     """Every check that needs no pixels. Writes nothing."""
     out = Path(out)
-    nearest = next(p for p in (out, *out.absolute().parents) if p.exists())
-    if not nearest.is_dir() or not os.access(nearest, os.W_OK | os.X_OK):
-        raise OSError(f"cannot write in {out}: {nearest} is not a folder that can be written to")
+    for folder in (out, *([Path(keep)] if keep is not None else [])):
+        _check_writable(folder)
     found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance)
     by_filter = found.lights
     for frame in (f for members in by_filter.values() for f in members):
@@ -334,13 +340,15 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings) -> _Prep
     return _Prepared(out, found, report_file, targets, table)
 
 
-def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
+def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
     """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
-    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings)
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep)
     found = prepared.found
     exposures = {name: float(members[0].header["EXPOSURE"]) for name, members in found.lights.items()}
     header = next(iter(found.lights.values()))[0].header
-    frame_bytes = int(header["NAXIS1"]) * int(header["NAXIS2"]) * 4
+    width, height = int(header["NAXIS1"]), int(header["NAXIS2"])
+    frame_bytes = width * height * 4
+    calibration = max(len(found.bias), *(len(v) for v in (*found.darks.values(), *found.flats.values())))
     counts = [len(members) for members in found.lights.values()]
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name], "flats": len(found.flats[name]),
@@ -351,12 +359,15 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
             # every calibrated light, and the registered frames of the filter with the most
-            "temporary_disk_bytes": (sum(counts) + max(counts)) * frame_bytes}
+            "temporary_disk_bytes": (sum(counts) + max(counts)) * frame_bytes,
+            "peak_memory_bytes": memory.peak_bytes(width, height, lights=max(counts), calibration=calibration,
+                                                   rejection=settings.rejection)}
 
 
-def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
-    """Stack every filter of ``obj`` into ``out`` and return the report."""
-    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings)
+def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
+    """Stack every filter of ``obj`` into ``out`` and return the report. ``keep`` is a folder of calibration masters:
+    those in it that still fit their frames are used, and those built are added to it."""
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep)
     out, found, table = prepared.out, prepared.found, prepared.table
     report_file, targets = prepared.report_file, prepared.targets
     by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
@@ -365,15 +376,19 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
     with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
             ProcessPoolExecutor(_WORKERS, mp_context=multiprocessing.get_context("forkserver")) as pool:  # never fork threads
         temporary = Path(temporary)
-        bias_master = calibrate.master(bias_paths)
+        kept = cache.Cache(keep)
+        bias_key = cache.fingerprint(bias_paths)
+        bias_master = kept.master("bias", bias_key, partial(calibrate.master, bias_paths))
         for exposure, paths in dark_paths.items():
-            dark = calibrate.master(paths)
+            dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths))
             np.save(temporary / f"dark_{exposure:g}.npy", dark)
             np.save(temporary / f"hot_{exposure:g}.npy", calibrate.hot_pixels(dark, settings.hot_sigma))
         for name, paths in flats_by_filter.items():
-            np.save(temporary / f"flat_{_safe(name)}.npy", calibrate.master_flat(paths, bias_master))
+            flat = kept.master(f"flat {_safe(name)}", cache.fingerprint(paths, bias_key),
+                               partial(calibrate.master_flat, paths, bias_master))
+            np.save(temporary / f"flat_{_safe(name)}.npy", flat)
         shape = dark.shape
-        del bias_master, dark
+        del bias_master, dark, flat
 
         excluded = list(found.excluded)
 
@@ -413,6 +428,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "filters": {},
         }
+        if keep is not None:
+            report["calibration_cache"] = {"built": kept.built, "reused": kept.reused}
 
         # the reference filter first: its calibrated frames are on disk already
         for name in sorted(by_filter, key=lambda n: n != reference_filter):

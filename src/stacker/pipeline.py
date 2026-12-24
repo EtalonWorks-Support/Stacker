@@ -30,7 +30,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, frames, memory, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, frames, memory, nights, register, stars, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -83,13 +83,17 @@ def _saturated_path(calibrated) -> Path:
     return Path(calibrated).with_suffix(".saturated.npy")
 
 
+def _flat_file(order: int, flat_night) -> str:
+    return f"flat_{order}_{flat_night or 'all'}.npy"  # filter names may not be safe in file names
+
+
 def _calibrate_one(job, masters_dir: str):
     """Calibrate one light into a temporary file and detect its stars."""
-    path, filter_name, calibrated, exposure = job
+    path, flat_name, calibrated, exposure = job
     masters = Path(masters_dir)
     dark = np.load(masters / f"dark_{exposure:g}.npy", mmap_mode="r")
     hot = np.load(masters / f"hot_{exposure:g}.npy", mmap_mode="r")
-    flat = np.load(masters / f"flat_{_safe(filter_name)}.npy", mmap_mode="r")
+    flat = np.load(masters / flat_name, mmap_mode="r")
     raw = frames.read_raw(path)
     np.save(_saturated_path(calibrated), binary_dilation(raw >= stars.SATURATED * frames.FULL_SCALE,
                                                          structure=np.ones((3, 3), bool)))
@@ -154,12 +158,13 @@ def _best(candidates: list[_Frame]) -> _Frame:
     return min(rich, key=lambda f: float(np.median(f.stars.fwhm)) if len(f.stars.x) else math.inf)
 
 
-def _richest(by_filter, temporary: Path, pool) -> str:
+def _richest(by_filter, flat_of, order, temporary: Path, pool) -> str:
     """The filter whose frames show the most stars, judged from a few frames spread over each."""
     jobs, names = [], []
     for k, (name, found) in enumerate(by_filter.items()):
         for i in sorted({int(n) for n in np.linspace(0, len(found) - 1, _PROBES)}):
-            jobs.append((str(found[i].path), name, str(temporary / f"probe_{k}_{i}.npy"), float(found[i].header["EXPOSURE"])))
+            jobs.append((str(found[i].path), _flat_file(order[name], flat_of[found[i].path]),
+                         str(temporary / f"probe_{k}_{i}.npy"), float(found[i].header["EXPOSURE"])))
             names.append(name)
     best = {}
     for job, name, detected in zip(jobs, names, pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)):
@@ -200,7 +205,8 @@ def _scale(anchor: np.ndarray, flux: np.ndarray) -> float | None:
 @dataclass
 class _Inputs:
     lights: dict          # filter -> raw frames
-    flats: dict           # filter -> paths
+    flats: dict           # filter -> flat night (None: all of them) -> paths
+    flat_of: dict         # light path -> the flat night it takes
     darks: dict           # exposure -> paths
     bias: list
     excluded: list        # lights left out, with the reason
@@ -290,7 +296,7 @@ def _check_temperature(science, darks, bias, tolerance):
     return kept, excluded
 
 
-def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
+def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, combine_flats=False) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
@@ -323,13 +329,24 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
     if len(set(names)) != len(names):
         raise StackError(f"two filter names give the same file name: {', '.join(by_filter)}")
     flat_frames = frames.scan(flats, imagetyp="FLAT")
-    flats_by_filter = {name: [f.path for f in flat_frames if f.filter_name == name] for name in by_filter}
-    missing = [name for name, found in flats_by_filter.items() if not found]
+    flats_of_filter = {name: [f for f in flat_frames if f.filter_name == name] for name in by_filter}
+    missing = [name for name, found in flats_of_filter.items() if not found]
     if missing:
         raise StackError(f"no flats for {', '.join(missing)}")
     _check_size([*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)])
+    flats_by_filter, flat_of = {}, {}
+    for name, members in by_filter.items():
+        taken = {frame.path: nights.night(frame.header) for frame in flats_of_filter[name]}
+        if combine_flats or None in taken.values():  # without every flat's time they cannot be told apart
+            flats_by_filter[name] = {None: list(taken)}
+            flat_of.update({frame.path: None for frame in members})
+            continue
+        by_night = {n: [p for p, at in taken.items() if at == n] for n in sorted(set(taken.values()))}
+        chosen = nights.match({nights.night(f.header) for f in members}, by_night)
+        flat_of.update({f.path: chosen[nights.night(f.header)] for f in members})
+        flats_by_filter[name] = {n: by_night[n] for n in sorted(set(chosen.values()))}
     darks_by_exposure = {e: [f.path for f in dark_frames if float(f.header["EXPOSURE"]) == e] for e in sorted(wanted)}
-    return _Inputs(by_filter, flats_by_filter, darks_by_exposure, [f.path for f in bias_frames],
+    return _Inputs(by_filter, flats_by_filter, flat_of, darks_by_exposure, [f.path for f in bias_frames],
                    excluded or [], checked, not_checked)
 
 
@@ -354,7 +371,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     out = Path(out)
     for folder in (out, *([Path(keep)] if keep is not None else [])):
         _check_writable(folder)
-    found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance)
+    found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance, settings.combine_flats)
     by_filter = found.lights
     for frame in (f for members in by_filter.values() for f in members):
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
@@ -380,6 +397,19 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     return _Prepared(out, found, report_file, targets, table)
 
 
+def _flat_nights(found: _Inputs, name: str) -> dict:
+    """For each night of one filter's lights, whose flats it takes; empty when all the flats are one."""
+    out = {}
+    for frame in found.lights[name]:
+        flats_of = found.flat_of[frame.path]
+        if flats_of is None:
+            continue
+        entry = out.setdefault(nights.night(frame.header),
+                               {"flats_of": flats_of, "flats": len(found.flats[name][flats_of]), "lights": 0})
+        entry["lights"] += 1
+    return out
+
+
 def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
     """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
     prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep)
@@ -388,11 +418,13 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     header = next(iter(found.lights.values()))[0].header
     width, height = int(header["NAXIS1"]), int(header["NAXIS2"])
     frame_bytes = width * height * 4
-    calibration = max(len(found.bias), *(len(v) for v in (*found.darks.values(), *found.flats.values())))
+    calibration = max(len(found.bias), *(len(v) for v in found.darks.values()),
+                      *(len(v) for by_night in found.flats.values() for v in by_night.values()))
     counts = [len(members) for members in found.lights.values()]
     return {"object": obj,
-            "filters": {name: {"lights": len(members), "exposure_s": exposures[name], "flats": len(found.flats[name]),
-                               "darks": len(found.darks[exposures[name]])}
+            "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
+                               "flats": sum(len(v) for v in found.flats[name].values()),
+                               "darks": len(found.darks[exposures[name]]), "flat_nights": _flat_nights(found, name)}
                         for name, members in found.lights.items()},
             "bias": len(found.bias),
             "excluded": found.excluded,
@@ -423,23 +455,26 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths))
             np.save(temporary / f"dark_{exposure:g}.npy", dark)
             np.save(temporary / f"hot_{exposure:g}.npy", calibrate.hot_pixels(dark, settings.hot_sigma))
-        for name, paths in flats_by_filter.items():
-            flat = kept.master(f"flat {_safe(name)}", cache.fingerprint(paths, bias_key),
-                               partial(calibrate.master_flat, paths, bias_master))
-            np.save(temporary / f"flat_{_safe(name)}.npy", flat)
+        order = {name: i for i, name in enumerate(by_filter)}
+        for name, by_night in flats_by_filter.items():
+            for flat_night, paths in by_night.items():
+                label = f"flat {_safe(name)}" + (f" {flat_night}" if flat_night else "")
+                flat = kept.master(label, cache.fingerprint(paths, bias_key),
+                                   partial(calibrate.master_flat, paths, bias_master))
+                np.save(temporary / _flat_file(order[name], flat_night), flat)
         shape = dark.shape
         del bias_master, dark, flat
 
         excluded = list(found.excluded)
 
         def calibrated_frames(name):
-            jobs = [(str(f.path), name, str(temporary / f"{order[name]}_{i}.npy"), float(f.header["EXPOSURE"]))
+            jobs = [(str(f.path), _flat_file(order[name], found.flat_of[f.path]),
+                     str(temporary / f"{order[name]}_{i}.npy"), float(f.header["EXPOSURE"]))
                     for i, f in enumerate(by_filter[name])]
             detected = pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)
             return [_Frame(raw, Path(job[2]), found) for raw, job, found in zip(by_filter[name], jobs, detected)]
 
-        order = {name: i for i, name in enumerate(by_filter)}  # filter names may not be safe in file names
-        reference_filter = settings.reference_filter or _richest(by_filter, temporary, pool)
+        reference_filter = settings.reference_filter or _richest(by_filter, found.flat_of, order, temporary, pool)
         print(f"reference filter {reference_filter or '(none)'}", flush=True)
         first = calibrated_frames(reference_filter)
         reference = _best(first)
@@ -456,7 +491,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             "object": obj,
             "settings": asdict(settings),
             "inputs": {"lights": {n: [str(f.path) for f in v] for n, v in by_filter.items()},
-                       "flats": [str(p) for v in flats_by_filter.values() for p in v],
+                       "flats": [str(p) for by_night in flats_by_filter.values() for v in by_night.values() for p in v],
                        "darks": [str(p) for v in dark_paths.values() for p in v], "bias": [str(p) for p in bias_paths],
                        "catalogue": str(catalogue)},
             "reference_filter": reference_filter,
@@ -501,7 +536,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
             report["filters"][name] = {"master": str(out / master_name(obj, name)),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
-                {"file": str(frame.raw.path), "weight": float(w), **number, "rejected_fraction": float(r), "trails": found_here}
+                {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
+                 "rejected_fraction": float(r), "trails": found_here}
                 for (frame, _), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
                                                               trail_records)],
                 "trail_check": trail_checks,

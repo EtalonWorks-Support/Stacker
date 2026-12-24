@@ -39,6 +39,7 @@ class Settings:
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
     autocrop: bool = False
+    combine_flats: bool = False  # False: each light takes its nearest night's flats
     min_weight: float = 0.05     # of the best frame's weight in its filter
     max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
     max_eccentricity: float = 0.0  # 0: no limit
@@ -55,7 +56,7 @@ def _checked(name: str, value):
         if value not in combine.METHODS:
             raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
         return value
-    if name in ("mask_trails", "autocrop"):
+    if name in ("mask_trails", "autocrop", "combine_flats"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value

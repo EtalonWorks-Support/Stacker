@@ -38,6 +38,7 @@ _NUMBERS = {
 _OTHERS = {
     "rejection": "rejection method",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
+    "combine_flats": "one flat per filter from every night, not the nearest night's for each light",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
@@ -121,6 +122,8 @@ def main(argv=None) -> int:
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
                         help=f"{_OTHERS['mask_trails']} (default off)")
+    tuning.add_argument("--combine-flats", action="store_true", default=None,
+                        help=f"{_OTHERS['combine_flats']} (default off)")
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():

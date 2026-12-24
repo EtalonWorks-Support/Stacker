@@ -135,7 +135,11 @@ no part file behind, and skips what is already there. A run that fails part way 
 running it again takes only the rest. It takes `--json`, and exits 0, 5 (no usable address, checksum or
 place) or 7 (a download or a file). It is the only part of the package that uses the network.
 
-Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
+Give the flats of as many nights as you have: each light is divided by the flat of its own night, or of the nearest
+night that has flats of its filter (the earlier of two equally near). A night runs from noon to noon by `DATE-LOC`, or by
+`DATE-OBS` (UTC) without it. A night with fewer than three flats is passed over while another has three. `--combine-flats`
+averages every flat of a filter into one instead, as does a flat without a time. The report gives each frame's
+`flat_night`, and a dry run which nights' flats each filter takes. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
 surviving per pixel) and a `_mask.fits`, and one `_report.json` with each frame's weight and rejected fraction, the frames left out and why,
 and the astrometric residual. Nothing is overwritten.
@@ -173,6 +177,7 @@ the report records the values used.
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
+| `combine_flats` | `--combine-flats` | false | one flat per filter from every night |
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
 | `min_weight` | `--min-weight` | 0.05 | leave out a frame weighing under this part of the best frame in its filter |
 | `max_fwhm` | `--max-fwhm` | 0 | leave out a frame with stars wider than this times its filter's median; 0: no limit |

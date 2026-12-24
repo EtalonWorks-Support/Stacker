@@ -1,3 +1,17 @@
+# Copyright 2026 EtalonWorks LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """The WCS of the reference frame: its stars matched to a local star table, starting from the header pointing. Nothing here makes a network call."""
 
 from dataclasses import dataclass
@@ -23,8 +37,6 @@ _LAYOUTS = (("RAJ2000", "DEJ2000", "pmRA", "pmDE", "f.mag", 2000.0),      # UCAC
             ("ra", "decl", None, None, "j_m", 2000.0),                    # and from its bulk files
             ("RAJ2000", "DEJ2000", None, None, "Jmag", 2000.0))           # 2MASS as VizieR serves it
 _NULLS = ("", "\\N", "null")   # how a missing value is written in a column Astropy then reads as text
-_SIP_MIN_STARS = 100
-_SIP_QUADRANT_STARS = 10  # and this many of them in each quarter of the frame, or the distortion terms run away
 _SIP_DEGREE = 3
 _BENT_STARS = 30          # from this many, curvature of the field is looked for in what a linear fit leaves over
 _BENT_CHANCE, _BENT_PX = 1e-4, 0.3   # it counts when this unlikely to be scatter, and this large somewhere
@@ -104,7 +116,7 @@ def _guess(header, shape, angle: float, parity: int) -> WCS:
 
 
 def solve(found, table, header, shape, *, date_obs: str) -> Solution:
-    """Fit a TAN WCS (with SIP terms when enough stars match) to the detected stars ``found``.
+    """Fit a TAN WCS (with SIP terms where the field is found curved) to the detected stars ``found``.
 
     The header's ``RA``, ``DEC`` and ``SCALE`` say where to look and how large; they need not be exact. The camera angle
     and the parity are found from the shapes of star triangles (``patterns``). A transform that is not supported by
@@ -185,9 +197,7 @@ def _refine(start, plane, ra, dec, every, found, guess, shape, distortion: bool)
         wcs = fit_wcs_from_points((x, y), world, projection="TAN", proj_point=middle)
         fx, fy = wcs.world_to_pixel_values(ra[keep], dec[keep])
         bent = keep.size >= _BENT_STARS and _curved(x, y, x - fx, y - fy, shape)
-        quarters = np.bincount((x > width / 2).astype(int) + 2 * (y > height / 2), minlength=4)
-        covered = keep.size >= _SIP_MIN_STARS and quarters.min() >= _SIP_QUADRANT_STARS
-        sip = distortion and keep.size >= _BENT_STARS and (covered or bent)
+        sip = distortion and bent  # distortion terms fitted to a flat field only fit its noise
         if sip:
             wcs = fit_wcs_from_points((x, y), world, projection="TAN", proj_point=middle, sip_degree=_SIP_DEGREE)
         middle = SkyCoord(*wcs.pixel_to_world_values(*half), unit="deg")

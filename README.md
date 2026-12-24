@@ -55,12 +55,12 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
     | Simulated frames | outside the mark | their typical error over the frame: median; largest point | of these, warned |
     | :-- | --: | :-- | --: |
-    | ordinary | 67 of 824 (8%) | 0.22; 0.5 pixel (worst 1.2) | 69% |
+    | ordinary | 49 of 824 (6%) | 0.23; 0.5 pixel (worst 0.7) | 84% |
     | stars only in the middle | 74 of 458 (16%) | 0.24; 0.5 pixel (worst 0.9) | 50% |
-    | lens distortion, up to 20 pixels at the corners | 54 of 553 (10%) | 0.27; 1.1 pixel (worst 4.0) | 43% |
+    | lens distortion, up to 20 pixels at the corners | 56 of 553 (10%) | 0.26; 1.1 pixel (worst 4.0) | 41% |
 
   The tool prints a warning, and records it in the report (`astrometry.warning`), when fewer than 35 stars matched or the
-  fit is loose. It also marked 8% of the solutions inside the mark, and one of 24 real raw frames. **No warning is no
+  fit is loose. It also marked 6% of the solutions inside the mark, and one of 24 real raw frames. **No warning is no
   guarantee**, and noisier frames than these may fare worse.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
@@ -93,7 +93,7 @@ Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` 
 the target.
 
 Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
-master (FITS, 0 to 1 scale, TAN-SIP WCS, NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
+master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
 surviving per pixel) and a `_mask.fits`, and one `_report.json` with each frame's weight and rejected fraction, the frames left out and why,
 and the astrometric residual. Nothing is overwritten.
 
@@ -180,8 +180,8 @@ Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
 
 ## Open source
 
-`psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Etalonworks LLC (see [NOTICE](NOTICE)).
-The licence does not grant any right to the Etalonworks name or logos. Contributions are accepted under the same licence.
+`psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 EtalonWorks LLC (see [NOTICE](NOTICE)).
+The licence does not grant any right to the EtalonWorks name or logos. Contributions are accepted under the same licence.
 
 **No release yet.** There are no tags, packages or prebuilt star files; install from a checkout.
 

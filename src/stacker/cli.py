@@ -17,11 +17,10 @@
 import argparse
 import contextlib
 import json
-import signal
 import sys
 import traceback
 
-from . import __version__, astrometry, combine, pipeline, settings
+from . import __version__, astrometry, combine, pipeline, settings, stopping
 
 
 _NUMBERS = {
@@ -92,10 +91,6 @@ class _Describe(argparse.Action):
         parser.exit()
 
 
-def _stopped(number, _frame):
-    raise SystemExit(128 + number)  # unwinds, so that the temporary files are removed
-
-
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="psf-stack", description=__doc__.split(": ", 1)[1])
     parser.add_argument("--describe", action=_Describe, nargs=0,
@@ -122,9 +117,8 @@ def main(argv=None) -> int:
         tuning.add_argument("--" + name.replace("_", "-"), type=float,
                             help=f"{help_text} (default {getattr(settings.Settings(), name):g})")
     args = parser.parse_args(argv)
-    before = signal.signal(signal.SIGTERM, _stopped)
     try:
-        with contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
+        with stopping.tidily(), contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
             chosen = settings.load(args.config, {name: getattr(args, name) for name in settings.NAMES})
             print(settings.describe(chosen), flush=True)
             inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias],
@@ -137,8 +131,6 @@ def main(argv=None) -> int:
     except Exception as error:  # noqa: BLE001 - whatever goes wrong, --json still answers with its one object
         traceback.print_exc()
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
-    finally:
-        signal.signal(signal.SIGTERM, before)
     if args.dry_run:
         print(json.dumps({"status": "ok", "dry_run": True, **result}) if args.json else _describe_plan(result))
     elif args.json:

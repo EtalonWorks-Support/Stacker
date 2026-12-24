@@ -24,13 +24,13 @@ import http.client
 import json
 import os
 import re
-import signal
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from . import stopping
 from .catalogue import BANDS
 
 # the address and checksum of the published list of bands; None until a table is published
@@ -176,10 +176,6 @@ def _publish(partial: Path, out: Path) -> None:
     raise OSError(f"{out} exists now; nothing is overwritten")
 
 
-def _stopped(number, _frame):
-    raise SystemExit(128 + number)  # unwinds, so that the part file is removed
-
-
 def _get(args) -> dict:
     """Download the bands asked for; what the result says about each."""
     url, sha256 = _source(args.url, args.sha256)
@@ -229,17 +225,15 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true",
                         help="print one JSON object on standard output; progress goes to standard error")
     args = parser.parse_args(argv)
-    before = signal.signal(signal.SIGTERM, _stopped)
     try:
-        result = _get(args)
+        with stopping.tidily():
+            result = _get(args)
     except _Refused as error:
         return _fail(args, "settings", str(error))
     except OSError as error:
         return _fail(args, "io", str(error))
     except Exception as error:  # noqa: BLE001 - --json answers with its one object whatever goes wrong
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
-    finally:
-        signal.signal(signal.SIGTERM, before)
     if args.json:
         print(json.dumps(result))
     else:

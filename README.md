@@ -263,7 +263,8 @@ coordinates. The statistics are of the unstretched pixels, in two blocks of the 
 extracted pixels only, **`whole_image`** of the whole image they came from. Each gives the pixel counts, minimum,
 maximum, mean, median, standard and robust deviation, percentiles, the background and its gradient, and the stars with
 their width, elongation and angle (with uncertainties; none where fewer than three stars can be measured, with the
-reason). The frames of a comparison are raw, not calibrated, resampled to the master's grid, and say so. `--describe`
+reason; a caution where the stars are few or disagree). The angle is of the long axis, from +x towards +y of the
+array. The scatter figures include structure; on a psf-stack master, `noise_from_variance` is the predicted noise. The frames of a comparison are raw, not calibrated, resampled to the master's grid, and say so. `--describe`
 prints the interface.
 
 ## Satellite trails

@@ -55,8 +55,10 @@ def _source(url, sha256) -> tuple[str, str]:
         raise _Refused(f"the address must begin with http:// or https://, not {url!r}")
     try:
         parts = urllib.parse.urlsplit(url)
-        usable = bool(parts.hostname) and (parts.port is None or parts.port > 0)
-    except ValueError:
+        usable = (url.isascii() and url.isprintable() and " " not in url and "@" not in parts.netloc
+                  and bool(parts.hostname) and bool(parts.hostname.encode("idna"))
+                  and (parts.port is None or parts.port > 0))
+    except ValueError:  # an idna failure is one
         usable = False
     if not usable:
         raise _Refused(f"not an address that can be used: {url!r}")

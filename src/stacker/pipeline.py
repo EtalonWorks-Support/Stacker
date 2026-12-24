@@ -34,6 +34,7 @@ from scipy.ndimage import binary_dilation
 
 from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
 from .names import COMMAND
+from .publishing import publish_all
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -88,6 +89,11 @@ def _saturated_path(calibrated) -> Path:
 
 def _flat_file(order: int, flat_night) -> str:
     return f"flat_{order}_{flat_night or 'all'}.npy"  # filter names may not be safe in file names
+
+
+def _start_method() -> str:
+    """How worker processes start: never a fork, which would copy threads' locks; Windows has only ``spawn``."""
+    return "forkserver" if "forkserver" in multiprocessing.get_all_start_methods() else "spawn"
 
 
 def _calibrate_one(job, masters_dir: str):
@@ -332,6 +338,9 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     bias_frames = frames.scan(bias, imagetyp="BIAS")
     if not bias_frames:
         raise StackError("no bias frames")
+    colour = next((f for f in science if "BAYERPAT" in f.header), None)
+    if colour:
+        raise StackError(f"{colour.path} is from a colour camera (BAYERPAT); only monochrome frames are stacked")
     checked, not_checked = _check_camera(science, dark_frames, bias_frames)
     all_filters = sorted({f.filter_name for f in science})
     every_temperature = all("CCD-TEMP" in f.header for f in science)
@@ -346,6 +355,9 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
         exposures = sorted({float(f.header["EXPOSURE"]) for f in found})
         if len(exposures) != 1:
             raise StackError(f"the {name} lights have several exposure times: {exposures}")
+    for name, found in by_filter.items():
+        if len(found) < _MIN_FRAMES:
+            raise StackError(f"{name}: only {len(found)} lights; a filter needs {_MIN_FRAMES}")
     names = [master_name(obj, name) for name in by_filter]
     if len(set(names)) != len(names):
         raise StackError(f"two filter names give the same file name: {', '.join(by_filter)}")
@@ -354,7 +366,11 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     missing = [name for name, found in flats_of_filter.items() if not found]
     if missing:
         raise StackError(f"no flats for {', '.join(missing)}")
-    _check_size([*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)])
+    used = [*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)]
+    _check_size(used)
+    for frame in used:
+        if int(frame.header.get("BITPIX", 16)) < 0:
+            raise StackError(f"{frame.path} has floating point pixels, not a camera's raw counts")
     flats_by_filter, flat_of, flat_warnings = {}, {}, {}
     for name, members in by_filter.items():
         taken = {frame.path: nights.night(frame.header) for frame in flats_of_filter[name]}
@@ -408,6 +424,10 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     by_filter = found.lights
     for frame in (f for members in by_filter.values() for f in members):
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
+        try:
+            _minutes(frame.header)
+        except ValueError:
+            raise HeaderError(f"{frame.path}: DATE-OBS {frame.header['DATE-OBS']!r} is not a FITS date and time") from None
         for key in _LIGHT_NUMBERS:
             _number(frame, key)
     unknown = sorted({pair.rpartition("=")[0] for pair in settings.filter_sharpness} - set(by_filter))
@@ -501,7 +521,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
     out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
-            ProcessPoolExecutor(_WORKERS, mp_context=multiprocessing.get_context("forkserver")) as pool:  # never fork threads
+            ProcessPoolExecutor(_WORKERS, mp_context=multiprocessing.get_context(_start_method())) as pool:
         temporary = Path(temporary)
         kept = cache.Cache(keep)
         bias_key = cache.fingerprint(bias_paths)
@@ -710,10 +730,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 raise StackError(f"autocrop: {error}") from error
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
         (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
-        for target in (*targets, report_file):
-            if "_drizzle" in target.name and not (temporary / target.name).exists():
-                continue  # auto drizzle writes none where it advises against it
-            os.replace(temporary / target.name, target)
+        publish_all((temporary / target.name, target) for target in (*targets, report_file)
+                    # auto drizzle writes none where it advises against it
+                    if "_drizzle" not in target.name or (temporary / target.name).exists())
     return report
 
 
@@ -1032,6 +1051,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
             if settings.mask_trails:
                 for kept_out, flagged_as in zip(rejected, np.load(flags_path, mmap_mode="r")):  # a frame at a time
                     kept_out |= flagged_as & combine.TRAIL_BIT > 0
+                del kept_out, flagged_as  # views of the mapped files, which are removed below
             hot = np.load(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy")
 
             def own_pixels():

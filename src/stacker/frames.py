@@ -24,6 +24,10 @@ FULL_SCALE = 65535.0
 _SUFFIXES = (".fit", ".fits", ".fts")
 
 
+class PixelError(ValueError):
+    """A frame whose pixels are not the camera's own unsigned 16-bit counts."""
+
+
 @dataclass(frozen=True)
 class RawFrame:
     path: Path
@@ -39,16 +43,20 @@ def scan(sources, *, imagetyp: str, obj: str | None = None) -> list[RawFrame]:
     paths = []
     for source in map(Path, sources):
         if source.is_dir():
-            paths += [p for p in source.iterdir() if p.suffix.lower() in _SUFFIXES]
+            paths += [p for p in source.iterdir()
+                      if p.suffix.lower() in _SUFFIXES and not p.name.startswith(".")]  # a Mac's "._" companions
         else:
             paths.append(source)
-    found = []
+    found, seen = [], set()
     for path in sorted(set(paths)):
+        if (resolved := path.resolve()) in seen:  # one file given twice, spelled two ways
+            continue
+        seen.add(resolved)
         try:
             header = fits.getheader(path)
         except OSError as error:
             raise OSError(f"{path}: {error}") from error
-        if str(header.get("IMAGETYP", "")).strip().upper() != imagetyp:
+        if _type(header) != imagetyp:
             continue
         if obj is not None and str(header.get("OBJECT", "")).strip() != obj:
             continue
@@ -56,9 +64,20 @@ def scan(sources, *, imagetyp: str, obj: str | None = None) -> list[RawFrame]:
     return found
 
 
+def _type(header) -> str:
+    """``IMAGETYP`` in one word: capture programs also write "Light Frame", "Flat Field" and the like."""
+    return str(header.get("IMAGETYP", "")).strip().upper().removesuffix(" FRAME").removesuffix(" FIELD")
+
+
 def read_raw(path) -> np.ndarray:
     """The frame's pixels as stored ADU (``uint16``)."""
-    return fits.getdata(path).astype(np.uint16)
+    data = fits.getdata(path)
+    if data.dtype != np.uint16:  # anything else is converted only when no value changes
+        if data.dtype.kind == "f":
+            raise PixelError(f"{path} has floating point pixels, not a camera's raw counts")
+        if data.size and (data.min() < 0 or data.max() > FULL_SCALE):
+            raise PixelError(f"{path} has pixel values that do not fit in 16 bits")
+    return data.astype(np.uint16)
 
 
 def to_unit(adu: np.ndarray) -> np.ndarray:

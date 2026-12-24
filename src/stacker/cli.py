@@ -20,7 +20,7 @@ import json
 import sys
 import traceback
 
-from . import __version__, astrometry, combine, localnorm, pipeline, settings, stopping
+from . import __version__, astrometry, combine, frames, localnorm, pipeline, settings, stopping
 from .names import COMMAND, FETCH
 
 
@@ -176,7 +176,8 @@ def main(argv=None) -> int:
             inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias],
                           catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache)
             result = pipeline.plan(**inputs) if args.dry_run else pipeline.run(**inputs)
-    except (pipeline.StackError, astrometry.AstrometryError, settings.SettingsError, OSError) as error:
+    except (pipeline.StackError, astrometry.AstrometryError, settings.SettingsError, frames.PixelError,
+            OSError) as error:
         return _fail(args, _code(error), str(error))
     except KeyError as error:
         return _fail(args, "header", f"missing FITS header or catalogue column {error}")
@@ -191,7 +192,7 @@ def main(argv=None) -> int:
 
 
 def _code(error) -> str:
-    for kind, code in ((pipeline.HeaderError, "header"), (pipeline.StackError, "inputs"), (astrometry.AstrometryError, "astrometry"),
+    for kind, code in ((pipeline.HeaderError, "header"), (pipeline.StackError, "inputs"), (frames.PixelError, "inputs"), (astrometry.AstrometryError, "astrometry"),
                        (settings.SettingsError, "settings")):
         if isinstance(error, kind):
             return code

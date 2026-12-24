@@ -42,7 +42,9 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
 ### Limits today
 
-- Monochrome cameras only.
+- Monochrome cameras only: lights with a `BAYERPAT` header are refused.
+- Developed and tested on Linux. It has not been run on macOS or Windows.
+- Raw frames of unsigned 16-bit counts; floating point frames, such as processed masters, are refused.
 - Raw FITS frames with the headers the capture software wrote (`IMAGETYP`, `OBJECT`, `FILTER`, `EXPOSURE`, `EGAIN`,
   and the pointing: `RA`, `DEC`, `SCALE`, `ANGLE`). One exposure length per filter.
 - Tested on one telescope and camera only. Plate solving has also been tested on simulated frames.
@@ -84,11 +86,14 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
 ## Install
 
-Python 3.11 or later. From this folder:
+Python 3.11 or later. From a clone of this repository:
 
+    git clone https://github.com/EtalonWorks-Support/Stacker
+    cd Stacker
     pip install .
 
-or `uv tool install .`. It needs NumPy, SciPy, Astropy and drizzle.
+or `uv tool install .`. Without cloning:
+`uv tool install git+https://github.com/EtalonWorks-Support/Stacker`. It needs NumPy, SciPy, Astropy and drizzle.
 
 ## Usage
 
@@ -173,6 +178,7 @@ the report records the values used.
 | Setting (config key) | Flag | Default | What it does |
 | :-- | :-- | :-- | :-- |
 | `mask_trails` | `--mask-trails` | false | leave the satellite trails found in each frame out of the combine |
+| `local_normalization` | `--local-normalization` | off | `off`, `plane` or `quadratic`: level each frame's sky to the cleanest night's (below) |
 | `reference_filter` | `--reference-filter` | auto | filter whose sharpest frame everything registers to |
 | `rejection` | `--rejection` | `noise-model` | `noise-model`, `winsorized` (winsorized sigma clipping) or `none` |
 | `reject_sigma` | `--reject-sigma` | 4 | rejection threshold in standard deviations |

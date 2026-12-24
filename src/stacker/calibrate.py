@@ -62,6 +62,7 @@ def load_stack(paths, path=None) -> np.ndarray:
 def _stacked(paths, scratch):
     """The frames as one array, mapped from a file in the folder ``scratch`` when given, so that the system may drop its
     pages rather than hold them all."""
+    # the caller lets go of the stack before this ends
     if scratch is None:
         yield load_stack(paths)
         return
@@ -75,7 +76,9 @@ def _stacked(paths, scratch):
 def master(paths, scratch=None) -> np.ndarray:
     """A master bias or dark: the clipped mean of the frames."""
     with _stacked(paths, scratch) as stack:
-        return clipped_mean(stack)
+        out = clipped_mean(stack)
+        del stack  # the file cannot be removed on Windows while it is mapped
+    return out
 
 
 def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
@@ -84,6 +87,7 @@ def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
     with _stacked(paths, scratch) as stack:
         medians = np.array([np.median(f[::4, ::4]) / frames.FULL_SCALE - offset for f in stack])
         flat = clipped_mean(stack, offset=bias, scales=np.median(medians) / medians)
+        del stack
     return flat / np.float32(flat.mean(dtype=np.float64))
 
 

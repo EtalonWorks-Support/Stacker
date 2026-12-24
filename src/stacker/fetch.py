@@ -33,6 +33,7 @@ from pathlib import Path
 from . import stopping
 from .catalogue import BANDS, FORMAT
 from .names import COMMAND, FETCH, PRODUCT
+from .publishing import publish
 
 # the address and checksum of the published list of bands: the catalogue's own release, apart from Stacker's
 URL: str | None = "https://github.com/EtalonWorks-Support/Stacker/releases/download/star-catalog-v1/bands.json"
@@ -164,7 +165,7 @@ def fetch(out, url: str, sha256: str) -> bool:
             raise OSError(f"the download stopped after {received} of {total} bytes")
         if digest.hexdigest() != sha256:
             raise OSError(f"the file's SHA-256 is {digest.hexdigest()}, not {sha256}; it was not kept")
-        _publish(partial, out)
+        publish(partial, out)
     except urllib.error.URLError as error:  # an HTTPError is one, and its text holds the status
         raise OSError(f"cannot download {url}: {error}") from error
     except http.client.HTTPException as error:
@@ -172,20 +173,6 @@ def fetch(out, url: str, sha256: str) -> bool:
     finally:
         partial.unlink(missing_ok=True)
     return True
-
-
-def _publish(partial: Path, out: Path) -> None:
-    """Give the whole download its name, unless something took the name while it ran."""
-    try:
-        os.link(partial, out)  # fails, unlike a rename, when the name is taken
-        return
-    except FileExistsError:
-        pass
-    except OSError:  # a disk without hard links
-        if not out.exists() and not out.is_symlink():
-            os.replace(partial, out)
-            return
-    raise OSError(f"{out} exists now; nothing is overwritten")
 
 
 def _get(args) -> dict:

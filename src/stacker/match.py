@@ -31,6 +31,7 @@ from scipy import signal
 
 from . import __version__, pipeline, psfmatch, stars, stopping
 from .names import COMMAND, MATCH
+from .publishing import publish
 
 _MIN_FILTERS = 2
 _MIN_STARS = 5          # fewer usable stars in any filter give no PSF
@@ -513,7 +514,7 @@ def run(*, report, filters, out, target=None, grid="auto") -> dict:
                   "filters": filters_out}
         (temporary / report_file.name).write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
         for item in sorted(temporary.iterdir(), key=lambda p: p.name == report_file.name):
-            os.replace(item, out / item.name)
+            publish(item, out / item.name)
     _say(f"warning: {_WARNING}")
     return result
 

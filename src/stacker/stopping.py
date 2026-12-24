@@ -25,12 +25,18 @@ def _stop(number, _frame):
 
 @contextlib.contextmanager
 def tidily():
-    """Within this, SIGTERM unwinds the program. Only the main thread may say so; elsewhere nothing changes."""
+    """Within this, SIGTERM and a closed terminal (SIGHUP, unless ignored as under nohup) unwind the program. Only the
+    main thread may say so; elsewhere nothing changes."""
     if threading.current_thread() is not threading.main_thread():
         yield
         return
-    before = signal.signal(signal.SIGTERM, _stop)
+    numbers = [signal.SIGTERM]
+    hangup = getattr(signal, "SIGHUP", None)  # Windows has none
+    if hangup is not None and signal.getsignal(hangup) != signal.SIG_IGN:
+        numbers.append(hangup)
+    before = {number: signal.signal(number, _stop) for number in numbers}
     try:
         yield
     finally:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL if before is None else before)
+        for number, handler in before.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)

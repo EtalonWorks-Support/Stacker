@@ -185,7 +185,6 @@ class _Seeing:
             values = scales[:, None, None] * stack[:, part] + offsets[:, None, None]
             values -= meshes[:, part].astype(np.float32) - reference[part]
             self.median[part] = _median(values, np.isfinite(values))
-        self.median[~np.isfinite(self.median)] = np.median(reference[::4, ::4])  # no frame covers: plain sky
 
     def allow(self, high, over, lo: int, hi: int) -> None:
         """Unmark in ``high`` the pixels of rows ``lo`` to ``hi`` whose excess ``over`` the limit a change of seeing
@@ -197,9 +196,21 @@ class _Seeing:
             if size == 0 or not high[i].any():
                 continue
             if size not in blurred:
-                blurred[size] = gaussian_filter(median, size, truncate=3)[inner]
+                blurred[size] = _blur(median, size)[inner]
             gained = blurred[size] - median[inner] if broader else median[inner] - blurred[size]
             high[i] &= over[i] > factor * np.maximum(gained - self.floor, 0)
+
+
+def _blur(image: np.ndarray, size: float) -> np.ndarray:
+    """``image`` under a Gaussian of ``size`` px, taken over its finite pixels only: where no frame covers must not
+    stand as a step beside the pixels that one does."""
+    valid = np.isfinite(image)
+    if valid.all():
+        return gaussian_filter(image, size, truncate=3)
+    total = gaussian_filter(np.where(valid, image, 0), size, truncate=3)
+    weight = gaussian_filter(valid.astype(np.float32), size, truncate=3)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        return total / weight
 
 
 def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):

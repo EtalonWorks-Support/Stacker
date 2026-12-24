@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
+from astropy.io import fits
 
 from . import frames, memory
 
@@ -73,8 +74,17 @@ def _stacked(paths, scratch):
         file.unlink(missing_ok=True)
 
 
+def _built(paths):
+    """The pixels of a master given in place of its raw frames, else None."""
+    if len(paths) == 1 and frames.is_master(fits.getheader(paths[0])):
+        return fits.getdata(paths[0]).astype(np.float32)
+    return None
+
+
 def master(paths, scratch=None) -> np.ndarray:
-    """A master bias or dark: the clipped mean of the frames."""
+    """A master bias or dark: the clipped mean of the frames, or the master given in their place."""
+    if (given := _built(paths)) is not None:
+        return given
     with _stacked(paths, scratch) as stack:
         out = clipped_mean(stack)
         del stack  # the file cannot be removed on Windows while it is mapped
@@ -83,6 +93,8 @@ def master(paths, scratch=None) -> np.ndarray:
 
 def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
     """The flat of one filter: bias subtracted, each frame scaled to the common median, combined, mean 1."""
+    if (given := _built(paths)) is not None:
+        return given
     offset = float(np.median(bias[::8, ::8]))
     with _stacked(paths, scratch) as stack:
         medians = np.array([np.median(f[::4, ::4]) / frames.FULL_SCALE - offset for f in stack])

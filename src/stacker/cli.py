@@ -92,9 +92,9 @@ def _description(parser) -> dict:
             entry["choices"] = list(localnorm.METHODS)
         described.append(entry)
     return {"version": __version__,
-            "inputs": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions if a.required],
+            "inputs": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions if a.required or a.dest == "bias"],
             "options": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions
-                        if not a.required and a.dest not in settings.NAMES + ("help",)],
+                        if not a.required and a.dest not in ("bias",) and a.dest not in settings.NAMES + ("help",)],
             "settings": described,
             "outputs": [{"file": f"{{object}}_{{filter}}{suffix}.fits", "holds": holds, "unit": unit}
                         for suffix, holds, unit in pipeline.OUTPUTS]
@@ -136,7 +136,7 @@ def main(argv=None) -> int:
     parser.add_argument("--object", required=True, help="the OBJECT header of the lights to stack")
     parser.add_argument("--flats", nargs="+", required=True, help="folders or files of flat frames")
     parser.add_argument("--darks", required=True, help="folder of dark frames")
-    parser.add_argument("--bias", required=True, help="folder of bias frames")
+    parser.add_argument("--bias", help="folder of bias frames, or of their master; raw flats need it")
     parser.add_argument("--catalogue", required=True, help=f"star table: a folder of all-sky bands (see {FETCH}), or a table of the field with 2MASS (ra, dec, j_m), UCAC4 or Gaia DR3 columns")
     parser.add_argument("--out", required=True, help="folder for the masters and the report")
     parser.add_argument("--cache", help="folder that keeps the calibration masters, so a later run need not build them")
@@ -173,7 +173,7 @@ def main(argv=None) -> int:
         with stopping.tidily(), contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
             chosen = settings.load(args.config, {name: getattr(args, name) for name in settings.NAMES})
             print(settings.describe(chosen), flush=True)
-            inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias],
+            inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias] if args.bias else [],
                           catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache)
             result = pipeline.plan(**inputs) if args.dry_run else pipeline.run(**inputs)
     except (pipeline.StackError, astrometry.AstrometryError, settings.SettingsError, frames.PixelError,

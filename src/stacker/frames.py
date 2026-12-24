@@ -69,6 +69,11 @@ def _type(header) -> str:
     return str(header.get("IMAGETYP", "")).strip().upper().removesuffix(" FRAME").removesuffix(" FIELD")
 
 
+def is_master(header) -> bool:
+    """Whether a frame is a calibration master built by ``psf-stack-masters``."""
+    return _type(header).startswith("MASTER ")
+
+
 def read_raw(path) -> np.ndarray:
     """The frame's pixels as stored ADU (``uint16``)."""
     data = fits.getdata(path)

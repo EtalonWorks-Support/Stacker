@@ -18,6 +18,7 @@ psf-stack = "stacker.cli:main"
 psf-stack-fetch = "stacker.fetch:main"
 psf-stack-region = "stacker.region:main"
 psf-stack-match = "stacker.match:main"
+psf-stack-masters = "stacker.masters:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]

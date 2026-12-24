@@ -257,6 +257,23 @@ frame may stand higher at a star's peak and a broader one in a star's wings befo
 data tested so far `noise-model` did better, so it is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
+## Calibration masters
+
+`psf-stack-masters` builds the master bias, darks and flats on their own, without any lights, to stack with later:
+
+```bash
+psf-stack-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration/
+psf-stack --lights raw/light --object "My target" --flats calibration --darks calibration --bias calibration \
+    --catalogue stars/ --out masters/
+```
+
+It writes `master_bias.fits`, one `master_dark_{exposure}s.fits` for each exposure and one `master_flat_{filter}.fits`
+for each filter (with `--nightly-flats`, one for each filter and night). Each records the camera settings, temperature,
+exposure, filter and date of its frames, so a later run checks them against the lights as it checks raw frames. A run
+takes a master wherever it takes the raw frames of one set, and gives the same pixels; it refuses a set given both
+ways. With master flats and darks, `--bias` is not needed. Flats need the bias, raw or master. `--describe` prints the
+interface and `--json` the result.
+
 ## Gradients that differ between nights
 
 `--local-normalization plane` (or `quadratic`; default off) brings each frame's sky to a reference by a smooth

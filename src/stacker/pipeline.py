@@ -323,21 +323,32 @@ def _check_temperature(science, darks, bias, tolerance):
     return kept, excluded
 
 
+def _raw_or_master(raw: list, built: list, what: str) -> list:
+    """The raw frames of one calibration set, or the one master given in their place."""
+    if raw and built:
+        raise StackError(f"both raw {what} and a master of them: give one or the other")
+    if len(built) > 1:
+        raise StackError(f"several master {what}: give one")
+    return raw or built
+
+
 def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flats=False) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
     _exposures(science)
     wanted = {float(f.header["EXPOSURE"]) for f in science}
-    all_darks = frames.scan(darks, imagetyp="DARK")
-    _exposures(all_darks)
-    dark_frames = [f for f in all_darks if float(f.header["EXPOSURE"]) in wanted]
+    all_darks, dark_masters = frames.scan(darks, imagetyp="DARK"), frames.scan(darks, imagetyp="MASTER DARK")
+    _exposures([*all_darks, *dark_masters])
+    dark_frames = []
+    for exposure in sorted(wanted):
+        raw, built = ([f for f in found if float(f.header["EXPOSURE"]) == exposure]
+                      for found in (all_darks, dark_masters))
+        dark_frames += _raw_or_master(raw, built, f"{exposure:g} s darks")
     missing = sorted(wanted - {float(f.header["EXPOSURE"]) for f in dark_frames})
     if missing:
         raise StackError(f"no darks of {', '.join(f'{e:g} s' for e in missing)}")
-    bias_frames = frames.scan(bias, imagetyp="BIAS")
-    if not bias_frames:
-        raise StackError("no bias frames")
+    bias_frames = _raw_or_master(frames.scan(bias, imagetyp="BIAS"), frames.scan(bias, imagetyp="MASTER BIAS"), "bias")
     colour = next((f for f in science if "BAYERPAT" in f.header), None)
     if colour:
         raise StackError(f"{colour.path} is from a colour camera (BAYERPAT); only monochrome frames are stacked")
@@ -362,6 +373,13 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     if len(set(names)) != len(names):
         raise StackError(f"two filter names give the same file name: {', '.join(by_filter)}")
     flat_frames = frames.scan(flats, imagetyp="FLAT")
+    built_flats = frames.scan(flats, imagetyp="MASTER FLAT")
+    for name in by_filter:
+        if any(f.filter_name == name for f in built_flats) and any(f.filter_name == name for f in flat_frames):
+            raise StackError(f"both raw {name} flats and a master of them: give one or the other")
+    if not bias_frames and any(f.filter_name in by_filter for f in flat_frames):
+        raise StackError("no bias frames: raw flats need them, or a master bias")
+    flat_frames = [*flat_frames, *built_flats]
     flats_of_filter = {name: [f for f in flat_frames if f.filter_name == name] for name in by_filter}
     missing = [name for name, found in flats_of_filter.items() if not found]
     if missing:
@@ -369,7 +387,7 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     used = [*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)]
     _check_size(used)
     for frame in used:
-        if int(frame.header.get("BITPIX", 16)) < 0:
+        if int(frame.header.get("BITPIX", 16)) < 0 and not frames.is_master(frame.header):
             raise StackError(f"{frame.path} has floating point pixels, not a camera's raw counts")
     flats_by_filter, flat_of, flat_warnings = {}, {}, {}
     for name, members in by_filter.items():
@@ -382,6 +400,9 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
         flats_by_filter[name] = {n: by_night[n] for n in sorted({n for n in chosen.values() if n})}
         if None in chosen.values():
             flats_by_filter[name][None] = list(taken)
+        built = {f.path for f in built_flats if f.filter_name == name}
+        if built and any(len(paths) > 1 for paths in flats_by_filter[name].values()):
+            raise StackError(f"several master {name} flats: give one, or each night's with --nightly-flats")
         without = sorted(str(night or "unknown") for night, flats_of in chosen.items() if flats_of is None)
         if nightly_flats and without:
             said = []
@@ -525,7 +546,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         temporary = Path(temporary)
         kept = cache.Cache(keep)
         bias_key = cache.fingerprint(bias_paths)
-        bias_master = kept.master("bias", bias_key, partial(calibrate.master, bias_paths, scratch=temporary))
+        bias_master = (kept.master("bias", bias_key, partial(calibrate.master, bias_paths, scratch=temporary))
+                       if bias_paths else None)
         for exposure, paths in dark_paths.items():
             dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths, scratch=temporary))
             np.save(temporary / f"dark_{exposure:g}.npy", dark)

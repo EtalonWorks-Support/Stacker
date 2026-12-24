@@ -44,20 +44,24 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   and the pointing: `RA`, `DEC`, `SCALE`, `ANGLE`). One exposure length per filter.
 - Tested on one telescope and camera only. Plate solving has also been tested on simulated frames.
 - Plate solving needs 20 matched stars, and takes the pointing and scale from the headers (there is no blind solving).
-- **Plate solving can return a wrong solution**: one off by more than 0.2 pixel in the median or 1 pixel anywhere. It
-  affects the coordinates in the header only, never the pixels. Measured on simulated frames with 20 or more stars in
-  common with the table, among the solutions the tool accepted, with detection noise like that of real frames
-  (0.4 pixel):
+- **A plate solution can be wrong in two ways**, and neither touches the pixels, only the coordinates in the header.
+  - *A false match*, with catalogue stars paired to the wrong stars and the field placed somewhere else. None was seen
+    in 1,835 solutions accepted on simulated frames (at least 95% of the paired stars were the right ones in each). That
+    is a measurement, not a guarantee.
+  - *A right match placed less precisely than hoped.* The mark we test against is 0.2 pixel in the median and 1 pixel
+    anywhere. With detection noise like that of real frames (0.4 pixel), some solutions miss it, mostly because few or
+    badly spread stars cannot hold the fit more closely. On simulated frames with 20 or more stars in common with the
+    table:
 
-  | Simulated frames | wrong | of the wrong, warned |
-  | :-- | --: | --: |
-  | ordinary | 67 of 824 (8%), nearly all by under 1 pixel | 69% |
-  | stars only in the middle | 74 of 458 (16%), by under 1 pixel | 50% |
-  | lens distortion | 54 of 553 (10%), by up to 4 pixels (distortion of up to 20 at the corners) | 43% |
+    | Simulated frames | outside the mark | their typical error over the frame: median; largest point | of these, warned |
+    | :-- | --: | :-- | --: |
+    | ordinary | 67 of 824 (8%) | 0.22; 0.5 pixel (worst 1.2) | 69% |
+    | stars only in the middle | 74 of 458 (16%) | 0.24; 0.5 pixel (worst 0.9) | 50% |
+    | lens distortion, up to 20 pixels at the corners | 54 of 553 (10%) | 0.27; 1.1 pixel (worst 4.0) | 43% |
 
   The tool prints a warning, and records it in the report (`astrometry.warning`), when fewer than 35 stars matched or the
-  fit is loose. It also marked 8% of the right solutions, and one of 24 real raw frames. **No warning is no guarantee**, and noisier
-  frames than these may fare worse.
+  fit is loose. It also marked 8% of the solutions inside the mark, and one of 24 real raw frames. **No warning is no
+  guarantee**, and noisier frames than these may fare worse.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
 - The tool does not fetch the star table itself and no fetch script is included yet.

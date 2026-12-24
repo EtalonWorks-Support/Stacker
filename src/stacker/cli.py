@@ -210,7 +210,7 @@ def _summary(report: dict, out) -> dict:
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
                          "drizzle_advice": found["drizzle_advice"],
                          "star_size": found["star_size"],
-                         **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
+                         **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
     outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found", "long_streaks")},

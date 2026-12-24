@@ -367,9 +367,14 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
             flats_by_filter[name][None] = list(taken)
         without = sorted(str(night or "unknown") for night, flats_of in chosen.items() if flats_of is None)
         if nightly_flats and without:
-            why = f"{undated} flats have no readable time" if undated else "no flats of their own"
-            flat_warnings[name] = (f"the lights of {', '.join(without)} take the combined flat of every night "
-                                   f"({why})")
+            said = []
+            dated = [night for night in without if night != "unknown"]
+            if dated:
+                why = f"{undated} flats have no readable time" if undated else "no flats of their own"
+                said.append(f"the lights of {', '.join(dated)} take the combined flat of every night ({why})")
+            if "unknown" in without:
+                said.append("lights with no readable time take the combined flat")
+            flat_warnings[name] = "; ".join(said)
     darks_by_exposure = {e: [f.path for f in dark_frames if float(f.header["EXPOSURE"]) == e] for e in sorted(wanted)}
     return _Inputs(by_filter, flats_by_filter, flat_of, darks_by_exposure, [f.path for f in bias_frames],
                    excluded or [], flat_warnings, checked, not_checked)

@@ -141,8 +141,9 @@ Give the flats of as many nights as you have. By default each filter gets one fl
 `--nightly-flats` divides each light by its own night's flat instead; a night without flats of its own takes the
 combined flat, and a warning (also `flat_warning` in the report) names those nights. A night runs from noon to noon by
 `DATE-LOC`, or by `DATE-OBS` (UTC) without it. A night with fewer than three flats counts as having none while another
-has three. Where any flat has no readable time, every light takes the combined flat. The report gives each frame's
-`flat_night` (none: the combined flat), and a dry run which flat each night takes. For each filter it writes the
+has three. A light with no readable time, and every light of a filter that has a flat without one, takes the combined
+flat. The report gives each frame's `flat_night` (none: the combined flat); with `--nightly-flats`, a dry run says which
+flat each night takes. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
 surviving per pixel) and a `_mask.fits`, and one `_report.json` with each frame's weight and rejected fraction, the frames left out and why,
 and the astrometric residual. Nothing is overwritten.

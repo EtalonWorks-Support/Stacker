@@ -225,7 +225,7 @@ def _exposures(found) -> None:
 def _number(frame, key) -> None:
     try:
         float(frame.header[key])
-    except ValueError:
+    except (ValueError, TypeError):  # TypeError: a blank card
         raise StackError(f"{frame.path}: {key} is not a number: {frame.header[key]!r}") from None
 
 

@@ -542,6 +542,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
 
         keep_rectangle = np.ones(shape, bool)
         flagged, set_aside, not_found, untried = [], dict.fromkeys(outliers.CATEGORIES, 0), [], 0
+        long_streaks = []
         scale = float(reference.raw.header["SCALE"])
         print(f"min_trail_length {settings.min_trail_length:g} arcsec = {settings.min_trail_length / scale:.0f} px",
               flush=True)
@@ -617,6 +618,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             if listed:
                 items = _outlier_items(name, listed, registered, solution.wcs)
                 flagged.extend(items)
+                long_streaks.extend(listed.streaks(name))
                 not_found.extend(listed.not_found)
                 untried += max(sum(not t["near_star"] for t in items) - outliers.LINKED, 0)
                 counts = {c: sum(d.category == c for found_on in listed.frames for d in found_on)
@@ -659,10 +661,11 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                        "min_trail_length_px": round(settings.min_trail_length / scale, 1),
                        "total": len(flagged), "near_star": sum(t["near_star"] for t in flagged),
                        "set_aside": set_aside, "not_found": not_found, "lineup_limit": outliers.LINKED,
-                       "not_tried_for_lineup": untried, "items": flagged}
+                       "not_tried_for_lineup": untried, "items": flagged, "long_streaks": long_streaks}
             (temporary / outliers_path(out, obj).name).write_text(json.dumps(listing, indent=1) + "\n")
             report["outliers"] = {"file": str(outliers_path(out, obj)), "strongest": flagged[:5],
-                                  **{k: listing[k] for k in ("total", "near_star", "set_aside", "not_found")}}
+                                  **{k: listing[k] for k in ("total", "near_star", "set_aside", "not_found")},
+                                  "long_streaks": long_streaks}
         if settings.autocrop:
             try:
                 report["autocrop"] = _write_cropped(temporary, obj, by_filter, keep_rectangle)
@@ -723,6 +726,12 @@ class _Listed:
     not_found: list = field(default_factory=list)
     removed: set = field(default_factory=set)
 
+    def streaks(self, name: str) -> list:
+        """The streaks set aside as satellites by their length alone: no list item, but noted, with an identifier that
+        ``keep_outliers`` takes."""
+        return [{"id": f"{name}-{self.numbers[i]}-{round(d.x)}-{round(d.y)}", "removed": id(d) in self.removed}
+                for i, items in enumerate(self.frames) for d in items if d.by_length]
+
     def chosen(self, name: str, settings) -> dict:
         """The detections that ``keep_outliers`` and ``remove_outliers`` name, and the identifiers of this filter that
         name none."""
@@ -734,7 +743,7 @@ class _Listed:
                     continue
                 _, number, x, y = parts
                 near = [(np.hypot(d.x - x, d.y - y), i, d) for i, items in enumerate(self.frames)
-                        if self.numbers[i] == number for d in items if d.category is None]
+                        if self.numbers[i] == number for d in items if d.category is None or d.by_length]
                 best = min(near, key=lambda t: t[0], default=None)
                 if best and best[0] <= 3:
                     out[what].add((best[1], best[2]))

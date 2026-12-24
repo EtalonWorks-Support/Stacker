@@ -103,7 +103,8 @@ def _description(parser) -> dict:
                            "holds": "unless --no-flag-outliers: every listed item, strongest first, with its id, place, "
                                     "shape, brightness, line-up across frames, whether it was removed (by default: away from stars) "
                                     "and whether it is in the stack; counts of "
-                                    "what was set aside as satellite trail, sensor fault or cosmic ray"},
+                                    "what was set aside as satellite trail, sensor fault or cosmic ray; long_streaks: those set aside by length "
+                                    "alone, with the id that keeps one"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
@@ -211,7 +212,7 @@ def _summary(report: dict, out) -> dict:
                          **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
-    outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found")},
+    outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found", "long_streaks")},
                              "strongest": [{k: item[k] for k in brief} for item in listed["strongest"]]}} if listed else {}
     return {**outliers, "status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],

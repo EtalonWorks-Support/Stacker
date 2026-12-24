@@ -50,6 +50,7 @@ class Settings:
     flag_outliers: bool = True   # list what differs from the other frames
     flag_sigma: float = 5.0      # how far above the noise a detection stands to be listed
     min_trail_length: float = 90.0  # arcsec from which a trail is a satellite's; 0: every trail found is
+    keep_flagged: bool = False   # leave every listed item in; by default those away from stars are removed
     keep_outliers: tuple = ()    # identifiers of listed items that rejection leaves in the stack
     remove_outliers: tuple = ()  # identifiers of listed items left out of the combine
 
@@ -83,7 +84,7 @@ def _checked(name: str, value):
         if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")
         return tuple(value)
-    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers", "match_star_sizes"):
+    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers", "match_star_sizes", "keep_flagged"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value
@@ -125,8 +126,8 @@ def load(config, flags: dict) -> Settings:
             raise SettingsError(f"{config}: unknown setting {', '.join(unknown)}; the settings are {', '.join(NAMES)}")
     values = {**values, **{name: value for name, value in flags.items() if value is not None}}
     out = replace(Settings(), **{name: _checked(name, value) for name, value in values.items()})
-    if not out.flag_outliers and (out.keep_outliers or out.remove_outliers):
-        raise SettingsError("keep_outliers and remove_outliers name listed items: they need flag_outliers")
+    if not out.flag_outliers and (out.keep_flagged or out.keep_outliers or out.remove_outliers):
+        raise SettingsError("keep_flagged, keep_outliers and remove_outliers are about listed items: they need flag_outliers")
     return out
 
 

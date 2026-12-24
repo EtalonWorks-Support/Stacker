@@ -186,6 +186,7 @@ the report records the values used.
 | `flag_outliers` | `--no-flag-outliers` | true | list what differs between frames |
 | `flag_sigma` | `--flag-sigma` | 5 | sigma above the noise for an item to be listed |
 | `min_trail_length` | `--min-trail-length` | 90 | arcsec from which a trail is a satellite's; 0: every trail found is |
+| `keep_flagged` | `--keep-flagged` | false | leave every listed item in |
 | `keep_outliers` | `--keep-outlier` | none | ids of listed items that rejection leaves in |
 | `remove_outliers` | `--remove-outlier` | none | ids of listed items left out |
 | `min_weight` | `--min-weight` | 0.05 | leave out a frame weighing under this part of the best frame in its filter |
@@ -281,12 +282,12 @@ for you or your agent to judge. The tool does not say what an item is. Each has:
   frames or more; only each filter's 300 strongest items away from stars are tried, and the list says how many were not);
 - `in_stack`: `yes`, `no` or `partly`, whether its pixels are in the master.
 
-**Rejection takes most of a moving object out of the master.** A streak shorter than the limit, away from stars and
-edges, is left in. A round object that moves is rejected like any other pixel that disagrees: on real frames with added
-objects moving two star widths or more a frame, `noise-model` left about a quarter of what a plain average would keep. Measure
-movers on the single frames, or rerun with `--keep-outlier ID` (or `--rejection none`); `--remove-outlier ID` takes an
-item out. Both can be given more than once, or as `keep_outliers` and `remove_outliers` lists in the config file; write
-the rerun to a new folder.
+**A listed item away from stars is removed from the master by default**: its pixels in that frame are left out, and the
+rest of the frame counts as usual. An item seen in one frame is usually not what a picture or a measurement is after. No
+pixel loses its last frame. Items near a star (mostly seeing changes) are left to rejection. `--keep-flagged` leaves
+every listed item in; `--keep-outlier ID` keeps one and `--remove-outlier ID` takes one out (also near a star). Both can
+be given more than once, or as `keep_outliers` and `remove_outliers` lists in the config file; write the rerun to a new
+folder. Each item says `removed` and `in_stack`. To measure a mover, use the single frames.
 
 Objects fainter than the noise, or moving less than about a star width between frames, can be missed. There is no track
 and stack. `--no-flag-outliers` turns the list off.

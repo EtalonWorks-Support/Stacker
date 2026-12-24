@@ -121,8 +121,7 @@ def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm:
     for item in found:
         x, y = int(round(item.x)), int(round(item.y))
         x, y = min(max(x, 0), shape[1] - 1), min(max(y, 0), shape[0] - 1)
-        streak = item.length >= _STREAK * fwhm and item.elongation >= _ELONGATED
-        if any(b[item.ys, item.xs].mean() > 0.5 for b in bands) or (min_length and streak and item.length >= min_length):
+        if any(b[item.ys, item.xs].mean() > 0.5 for b in bands) or (min_length and streak(item, fwhm) and item.length >= min_length):
             item.category = "satellite_trail"
         elif repaired[item.ys, item.xs].mean() > 0.3:
             item.category = "sensor"
@@ -133,10 +132,9 @@ def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm:
             item.near_star = item.nearest_star < _NEAR * fwhm
 
 
-def short_trail(item: Detection, fwhm: float) -> bool:
-    """Whether a flagged detection is a streak that stays in the stack unless the caller removes it."""
-    return (item.category is None and item.length >= _STREAK * fwhm and item.elongation >= _ELONGATED
-            and not item.touches_edge and not item.near_star)
+def streak(item: Detection, fwhm: float) -> bool:
+    """Whether a detection is longer than a star's shape makes it."""
+    return item.length >= _STREAK * fwhm and item.elongation >= _ELONGATED
 
 
 def line_up(frames: list[list[Detection]], times, fwhm: float) -> list[list[tuple]]:

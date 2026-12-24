@@ -36,7 +36,7 @@ _NUMBERS = {
     "max_fwhm": "leave out a frame whose stars are wider than this times its filter's median (0: no limit)",
     "max_eccentricity": "leave out a frame whose stars are longer than this eccentricity (0: no limit)",
     "flag_sigma": "how many sigma above the noise a difference between frames must stand to be listed",
-    "min_trail_length": "arcsec from which a trail is a satellite's; a shorter one is listed and kept (0: every trail found is)",
+    "min_trail_length": "arcsec from which a trail is a satellite's; a shorter one is listed as an item (0: every trail found is)",
 }
 _OTHERS = {
     "rejection": "rejection method",
@@ -47,6 +47,7 @@ _OTHERS = {
     "filter_sharpness": "one filter's own sharpness factor, as NAME=factor (give the flag again for more)",
     "match_star_sizes": "choose each filter's sharpness factor to bring the masters' star sizes together",
     "flag_outliers": "list what differs from the other frames and is not clearly a satellite, sensor fault or cosmic ray",
+    "keep_flagged": "leave every listed item in the stack (by default those away from stars are removed)",
     "keep_outliers": "keep a listed item in the stack (its id; give the flag again for more)",
     "remove_outliers": "leave a listed item out of the stack (its id; give the flag again for more)",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
@@ -100,7 +101,8 @@ def _description(parser) -> dict:
                            "holds": "with --drizzle: the weight of each of its pixels (auto: only where advised)"},
                           {"file": "{object}_outliers.json", "unit": None,
                            "holds": "unless --no-flag-outliers: every listed item, strongest first, with its id, place, "
-                                    "shape, brightness, line-up across frames and whether it is in the stack; counts of "
+                                    "shape, brightness, line-up across frames, whether it was removed (by default: away from stars) "
+                                    "and whether it is in the stack; counts of "
                                     "what was set aside as satellite trail, sensor fault or cosmic ray"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
@@ -147,6 +149,8 @@ def main(argv=None) -> int:
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--no-flag-outliers", dest="flag_outliers", action="store_false", default=None,
                         help="do not list what differs between frames (listing is on by default)")
+    tuning.add_argument("--keep-flagged", action="store_true", default=None,
+                        help=f"{_OTHERS['keep_flagged']} (default off)")
     for name in ("keep_outliers", "remove_outliers"):
         tuning.add_argument(_FLAGS[name], dest=name, action="append", metavar="ID", help=_OTHERS[name])
     tuning.add_argument("--filter-sharpness", action="append", metavar="NAME=F", help=_OTHERS["filter_sharpness"])
@@ -205,7 +209,7 @@ def _summary(report: dict, out) -> dict:
                          "drizzle_advice": found["drizzle_advice"],
                          "star_size": found["star_size"],
                          **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
-    brief = ("id", "significance", "length_arcsec", "near_star", "in_stack", "lineup")
+    brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
     outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found")},
                              "strongest": [{k: item[k] for k in brief} for item in listed["strongest"]]}} if listed else {}

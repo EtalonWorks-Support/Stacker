@@ -679,6 +679,29 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
     return report
 
 
+def _remove_flagged(stack, detections, spare, chosen: dict, keep_flagged: bool) -> list:
+    """Take each frame's listed items out of its registered frame: those away from stars unless all are to be kept, and
+    those named for removal. Named items to keep, and all with ``keep_flagged``, are spared from rejection instead. No
+    pixel loses its last frame. Returns ``(frame, item, ys, xs)`` for what was taken out."""
+    shape = stack.shape[1:]
+    left = sum(np.isfinite(frame).astype(np.uint16) for frame in stack)
+    out = []
+    for i, items in enumerate(detections):
+        for item in (d for d in items if d.category is None):
+            named = (i, item) in chosen["remove"]
+            if (i, item) in chosen["keep"] or (keep_flagged and not named):
+                spare[i][item.pixels(shape)] = True
+            elif named or not item.near_star:
+                ys, xs = item.pixels(shape)
+                take = np.isfinite(stack[i][ys, xs]) & (left[ys, xs] > 1)
+                ys, xs = ys[take], xs[take]
+                stack[i][ys, xs] = np.nan
+                left[ys, xs] -= 1
+                if ys.size:
+                    out.append((i, item, ys, xs))
+    return out
+
+
 @dataclass
 class _Listed:
     """One filter's detections, for the list of outliers."""
@@ -688,6 +711,7 @@ class _Listed:
     fwhm: float
     in_stack: dict = field(default_factory=dict)
     not_found: list = field(default_factory=list)
+    removed: set = field(default_factory=set)
 
     def chosen(self, name: str, settings) -> dict:
         """The detections that ``keep_outliers`` and ``remove_outliers`` name, and the identifiers of this filter that
@@ -728,8 +752,7 @@ def _outlier_items(name: str, listed: _Listed, registered, wcs) -> list:
             sky = wcs.pixel_to_world(d.x, d.y)
             fx, fy = transform.apply(d.x, d.y)
             line = lineups.get(id(d))
-            streak = outliers.short_trail(d, listed.fwhm)
-            reason = ("a short streak" if streak else "lines up across frames" if line else
+            reason = ("a short streak" if outliers.streak(d, listed.fwhm) else "lines up across frames" if line else
                       "near a bright star" if d.near_star else "differs from the other frames")
             items.append({
                 "id": f"{name}-{listed.numbers[i]}-{round(d.x)}-{round(d.y)}", "filter": name,
@@ -742,7 +765,7 @@ def _outlier_items(name: str, listed: _Listed, registered, wcs) -> list:
                 "star_likeness": round(float(min(d.sharpness / 2, 2 / max(d.sharpness, 1e-6)) / max(d.elongation, 1)), 2),
                 "nearest_star_px": None if d.nearest_star is None else round(d.nearest_star, 1),
                 "near_star": d.near_star, "touches_edge": d.touches_edge, "lineup": line,
-                "in_stack": listed.in_stack[id(d)], "reason": reason})
+                "removed": id(d) in listed.removed, "in_stack": listed.in_stack[id(d)], "reason": reason})
     return items
 
 
@@ -891,12 +914,8 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
         chosen = listed.chosen(name, settings)
         spare = np.lib.format.open_memmap(spare_path, "w+", bool, (len(registered), *shape))
         stack = np.load(stack_path, mmap_mode="r+")
-        for i, items in enumerate(detections):
-            for item in items:
-                if (i, item) in chosen["remove"]:
-                    stack[i][item.pixels(shape)] = np.nan
-                elif (i, item) in chosen["keep"] or outliers.short_trail(item, fwhm):
-                    spare[i][item.pixels(shape)] = True
+        removed = _remove_flagged(stack, detections, spare, chosen, settings.keep_flagged)
+        listed.removed = {id(item) for _, item, _, _ in removed}
         stack.flush()
         del stack
         listed.not_found = chosen["not_found"]
@@ -921,8 +940,8 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                              reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
                              widths=relative, sharpness=settings.sharpness, spare=spare)
     if listed:
-        for i, item in chosen["remove"]:  # out of the drizzle as well
-            rejected[i][item.pixels(shape)] = True
+        for i, _, ys, xs in removed:  # out of the drizzle as well
+            rejected[i][ys, xs] = True
         stack = np.load(stack_path, mmap_mode="r")
         for i, items in enumerate(detections):
             for item in items:

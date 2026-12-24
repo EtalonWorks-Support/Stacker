@@ -248,6 +248,24 @@ the narrowest. On real frames of four filters this closed about a third of the g
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
+## Looking at a piece of an image
+
+Agents cannot read FITS. `psf-stack-region` hands a square of a frame or master back as a PNG picture, with statistics:
+
+```bash
+psf-stack-region --image masters/M_74_Lum.fits --radec 24.174 15.784 --size 128 --out look --json
+psf-stack-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
+```
+
+The place is `--pixel X Y`, `--radec RA DEC`, or `--item` (a listed outlier). `--compare` adds one picture of the same
+sky from every frame of the filter beside the master, on one stretch; `--cutout` adds the pixels as FITS with their sky
+coordinates. The statistics are of the unstretched pixels, in two blocks of the same fields: **`region`** is of the
+extracted pixels only, **`whole_image`** of the whole image they came from. Each gives the pixel counts, minimum,
+maximum, mean, median, standard and robust deviation, percentiles, the background and its gradient, and the stars with
+their width, elongation and angle (with uncertainties; none where fewer than three stars can be measured, with the
+reason). The frames of a comparison are raw, not calibrated, resampled to the master's grid, and say so. `--describe`
+prints the interface.
+
 ## Satellite trails
 
 Trails are a common problem, and the aim is to remove them completely, with no artifacts.

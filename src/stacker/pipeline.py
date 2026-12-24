@@ -622,8 +622,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                    if name in found.flat_warnings else {}),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
+                 "transform": transform.matrix.tolist(),
                  "rejected_fraction": float(r), "trails": found_here}
-                for (frame, _), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
+                for (frame, transform), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
                                                               trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
@@ -919,7 +920,8 @@ def _within_limits(registered, reference, name, settings):
 
 def _stack_filter(registered, measured, reference, name, temporary, shape, protect, pool, settings, order):
     """Normalise one filter's registered frames to its best frame, then reject and combine them."""
-    anchor_frame, scales, numbers = measured.anchor, measured.scales, measured.numbers
+    anchor_frame, scales = measured.anchor, measured.scales
+    numbers = [{**number, "flux_scale": float(scale)} for number, scale in zip(measured.numbers, scales)]
     offsets = [anchor_frame.stars.sky - scale * frame.stars.sky for (frame, _), scale in zip(registered, scales)]
     relative = [n["relative_fwhm"] for n in numbers]
 

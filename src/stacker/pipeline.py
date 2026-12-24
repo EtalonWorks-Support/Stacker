@@ -448,7 +448,8 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     counts = [len(members) for members in found.lights.values()]
     finer = {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
     # every calibrated light, the registered frames of the filter with the most, and the flats
-    frames_on_disk = sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())
+    # (every filter is calibrated before any is stacked, each light with its saturation mask)
+    frames_on_disk = 1.25 * sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())
     if finer:  # its calibrated frames stay for the drizzle, and each filter's finer master
         frames_on_disk += max(counts) + 2 * finer ** 2 * len(counts)
     if settings.flag_outliers:  # the count of frames at each pixel, and what rejection is to leave in
@@ -550,6 +551,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 not_found.append(identifier)
         # the reference filter first: its calibrated frames are on disk already
         prepared_filters, factors = {}, {}
+        own = {pair.rpartition("=")[0]: float(pair.rpartition("=")[2]) for pair in settings.filter_sharpness}
         for name in sorted(by_filter, key=lambda n: n != reference_filter):
             members = first if name == reference_filter else calibrated_frames(name)
             registered = []
@@ -562,14 +564,23 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
-            prepared_filters[name] = (len(members), *_within_limits(registered, reference, name, settings))
-        own = {pair.rpartition("=")[0]: float(pair.rpartition("=")[2]) for pair in settings.filter_sharpness}
+            first_factor = own.get(name, 0.0 if settings.match_star_sizes else settings.sharpness)
+            prepared_filters[name] = (len(members), *_within_limits(registered, reference, name,
+                                                                    replace(settings, sharpness=first_factor)))
         frames_of = {name: ([n["relative_snr"] for n in measured.numbers], [n["fwhm_px"] for n in measured.numbers])
                      for name, (_, _, measured, _) in prepared_filters.items()}
         factors = dict.fromkeys(prepared_filters, settings.sharpness)
         if settings.match_star_sizes:
-            factors = starsize.match(frames_of)
-        factors.update(own)
+            factors = starsize.match(frames_of, {n: f for n, f in own.items() if n in frames_of})
+            for name, (n_members, registered, measured, dropped) in prepared_filters.items():
+                if factors[name] and name not in own:  # the weight limit again, on the weights that will be used
+                    registered, measured, more = _within_limits(registered, reference, name,
+                                                                replace(settings, sharpness=factors[name]))
+                    prepared_filters[name] = (n_members, registered, measured, dropped + more)
+                    frames_of[name] = ([n["relative_snr"] for n in measured.numbers],
+                                       [n["fwhm_px"] for n in measured.numbers])
+        else:
+            factors.update(own)
 
         for name, (n_members, registered, measured, dropped) in prepared_filters.items():
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,

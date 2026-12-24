@@ -45,14 +45,20 @@ def noise_cost(snr, widths, factor: float) -> float:
     return float(np.sqrt(np.sum(weight ** 2 / snr ** 2) * np.sum(snr ** 2)))
 
 
-def match(filters: dict) -> dict:
+def match(filters: dict, pinned: dict | None = None) -> dict:
     """The factor of each filter, from 0 to 1, that brings their predicted widths closest: ``filters`` maps a name to
-    ``(snr, widths)``. No filter's factor can make it narrower than at 1, so the widest of those is the aim; a filter
-    already as narrow keeps 0."""
-    aim = max(predicted(*frames, 1.0) for frames in filters.values())
+    ``(snr, widths)`` and ``pinned`` a name to a factor that is set already. No free filter can be narrower than at 1 and
+    a pinned one keeps its width, so the widest of those is the aim; a filter already as narrow keeps 0. One filter has
+    nothing to match."""
+    pinned = pinned or {}
+    if len(filters) < 2:
+        return {name: pinned.get(name, 0.0) for name in filters}
+    aim = max(predicted(*frames, pinned.get(name, 1.0)) for name, frames in filters.items())
     out = {}
     for name, frames in filters.items():
-        if predicted(*frames, 0.0) <= aim:
+        if name in pinned:
+            out[name] = pinned[name]
+        elif predicted(*frames, 0.0) <= aim:
             out[name] = 0.0
         elif predicted(*frames, 1.0) >= aim - 1e-9:
             out[name] = 1.0

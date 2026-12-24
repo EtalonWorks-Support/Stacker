@@ -233,7 +233,9 @@ narrower than 2 px. **Expect a small gain.** On simulated stars 1.5 px wide in 3
 Stars that come out wider through one filter than another leave coloured rims when the masters are combined.
 `--filter-sharpness NAME=F` gives one filter its own factor, and `--match-star-sizes` chooses every filter's factor to
 bring the masters' star widths as close as weighting can: no master gets narrower than its sharpest weighting allows, and
-none is weighted to be wider. For each filter the report gives `star_size` (the factor, the width predicted at 0 and at
+none is weighted to be wider. Matching replaces `sharpness` for every filter it does not find set by
+`--filter-sharpness`; a filter set that way keeps its factor and the others aim at its width. With one filter there is
+nothing to match. For each filter the report gives `star_size` (the factor, the width predicted at 0 and at
 the factor, the width measured on the master, and the noise against factor 0), and `star_size_ratio`, the widest over
 the narrowest. On real frames of four filters this closed about a third of the gap.
 

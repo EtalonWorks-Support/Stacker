@@ -34,7 +34,8 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - For each filter a master, a variance map, a coverage map and a pixel mask (FITS), and one JSON report with the inputs, the settings,
   each frame's weight and rejected fraction, and the frames left out and why.
 - Settings from flags or a JSON file (`--config`); each run states every setting beside its default.
-- No network calls; nothing is overwritten; a run that fails leaves no outputs (masters kept with `--cache` stay).
+- Stacking makes no network call; nothing is overwritten; a run that fails leaves no outputs (masters kept
+  with `--cache` stay).
 - An exit status of its own for each kind of failure ([below](#for-agents)).
 
 ### Limits today
@@ -64,7 +65,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   guarantee**, and noisier frames than these may fare worse.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
-- The tool does not fetch the star table itself and no fetch script is included yet.
+- No all-sky star table is published yet, so `psf-stack-fetch` has nothing to download by default.
 - Memory and temporary disk grow with the frame size and count: for 50 lights of 26 megapixels, expect about 7 GB of
   memory and 10 GB of temporary disk. `--dry-run` states both.
 
@@ -94,6 +95,11 @@ Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` 
 the target. An all-sky table too large to load can instead be kept in the sorted layout that
 [`catalogue.py`](src/stacker/catalogue.py) describes, and only the stars around the pointing are read from it; no such
 table is published yet.
+
+`psf-stack-fetch --out 2mass.fits` will download that table once it is published. Until then it says that none is
+available, unless given `--url` and `--sha256`. It keeps a file only if the SHA-256 matches, overwrites nothing, leaves
+no part file behind, and does nothing when the file is already there. It takes `--json`, and exits 0, 5 (no usable
+address or checksum) or 7 (the download or the file). It is the only part of the package that uses the network.
 
 Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames

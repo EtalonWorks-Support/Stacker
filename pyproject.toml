@@ -14,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 psf-stack = "stacker.cli:main"
+psf-stack-fetch = "stacker.fetch:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]

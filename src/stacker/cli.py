@@ -182,8 +182,11 @@ def _summary(report: dict, out) -> dict:
 
 
 def _describe_plan(plan: dict) -> str:
-    lines = [f"{name}: {f['lights']} lights of {f['exposure_s']:g} s, {f['flats']} flats, {f['darks']} darks"
-             for name, f in plan["filters"].items()]
+    lines = []
+    for name, f in plan["filters"].items():
+        lines.append(f"{name}: {f['lights']} lights of {f['exposure_s']:g} s, {f['flats']} flats, {f['darks']} darks")
+        lines += [f"  lights of {night}: {n['lights']}, flats of {n['flats_of']} ({n['flats']})"
+                  for night, n in f["flat_nights"].items()]
     lines.append(f"{plan['bias']} bias frames")
     lines += [f"left out: {e['file']}: {e['reason']}" for e in plan["excluded"]]
     lines.append(f"{len(plan['outputs'])} files would be written; about "

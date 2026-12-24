@@ -137,7 +137,7 @@ place) or 7 (a download or a file). It is the only part of the package that uses
 
 Give the flats of as many nights as you have: each light is divided by the flat of its own night, or of the nearest
 night that has flats of its filter (the earlier of two equally near). A night runs from noon to noon by `DATE-LOC`, or by
-`DATE-OBS` (UTC) without it. A night with fewer than three flats is passed over while another has three. `--combine-flats`
+`DATE-OBS` (UTC) without it; a light with neither readable takes the earliest night's flats. A night with fewer than three flats is passed over while another has three. `--combine-flats`
 averages every flat of a filter into one instead, as does a flat without a time. The report gives each frame's
 `flat_night`, and a dry run which nights' flats each filter takes. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames

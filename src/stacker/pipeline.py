@@ -430,8 +430,8 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
             "excluded": found.excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
-            # every calibrated light, and the registered frames of the filter with the most
-            "temporary_disk_bytes": (sum(counts) + max(counts)) * frame_bytes,
+            # every calibrated light, the registered frames of the filter with the most, and the flats
+            "temporary_disk_bytes": (sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())) * frame_bytes,
             "peak_memory_bytes": memory.peak_bytes(width, height, lights=max(counts), calibration=calibration,
                                                    rejection=settings.rejection)}
 

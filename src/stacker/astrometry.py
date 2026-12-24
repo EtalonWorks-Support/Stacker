@@ -16,6 +16,8 @@
 
 from dataclasses import dataclass
 
+from pathlib import Path
+
 import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.time import Time
@@ -80,13 +82,22 @@ def _search_radius(header, shape) -> float:
 
 
 def is_sorted_table(path) -> bool:
-    """Whether ``path`` is a sorted sky table (``catalogue``), of which only a region is read."""
+    """Whether ``path`` is a sorted sky table (``catalogue``), of which only a region is read: a file, or a folder of
+    its bands."""
     try:
-        return catalogue.band_of(path) is not None
+        return Path(path).is_dir() or catalogue.band_of(path) is not None
     except catalogue.LayoutError as error:
         raise AstrometryError(str(error)) from error
     except OSError as error:
         raise OSError(f"{path}: {error}") from error
+
+
+def check_cover(path, regions) -> None:
+    """Refuse a sorted sky table that lacks a band one of ``regions`` (see ``search_region``) reaches into."""
+    try:
+        catalogue.check_cover(path, regions)
+    except catalogue.LayoutError as error:
+        raise AstrometryError(str(error)) from error
 
 
 def read_table(path, near=None) -> Table:
@@ -94,7 +105,10 @@ def read_table(path, near=None) -> Table:
 
     Of a sorted sky table (``catalogue``) only the stars in the region ``near``, ``(ra, dec, radius)``, are read."""
     if near is not None and is_sorted_table(path):
-        return catalogue.read_cone(path, *near)
+        try:
+            return catalogue.read_region(path, *near)
+        except catalogue.LayoutError as error:
+            raise AstrometryError(str(error)) from error
     try:
         return Table.read(path, format="ascii.ipac") if str(path).lower().endswith(".tbl") else Table.read(path)
     except (OSError, MemoryError):

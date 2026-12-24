@@ -12,14 +12,17 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``psf-stack-fetch``: download the all-sky star table that ``psf-stack --catalogue`` reads.
+"""``psf-stack-fetch``: download the parts of the all-sky star table that your sky needs.
 
-The one part of the package that uses the network, and only when run. A download is kept only if its SHA-256 matches."""
+The table comes in bands of declination (``catalogue.BANDS``). The published address is a list of them with their sizes
+and checksums; its own SHA-256 is given or built in. This is the one part of the package that uses the network, and only
+when run. A download is kept only if its SHA-256 matches."""
 
 import argparse
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import signal
@@ -29,11 +32,15 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# the published table's address and checksum; None until a table is published
+from .catalogue import BANDS
+
+# the address and checksum of the published list of bands; None until a table is published
 URL: str | None = None
 SHA256: str | None = None
 
+MIN_ALTITUDE = 20.0  # degrees above the horizon a field must reach for its band to be worth having
 _CHUNK = 1 << 20
+_LIST_LIMIT = 1 << 20  # bytes; the list of bands is far smaller
 _TIMEOUT = 60  # seconds without a byte
 _STATUS = {"settings": 5, "io": 7, "internal": 1}  # as psf-stack's
 
@@ -67,6 +74,52 @@ def _source(url, sha256) -> tuple[str, str]:
     return url, sha256.lower()
 
 
+def bands_for(latitude: float, min_altitude: float = MIN_ALTITUDE) -> list[str]:
+    """The bands that hold sky rising at least ``min_altitude`` degrees at ``latitude``."""
+    if not -90 <= latitude <= 90:
+        raise _Refused(f"a latitude is from -90 to 90 degrees, not {latitude:g}")
+    if not 0 <= min_altitude < 90:
+        raise _Refused(f"the lowest altitude is from 0 to under 90 degrees, not {min_altitude:g}")
+    low, high = latitude - (90 - min_altitude), latitude + (90 - min_altitude)
+    return [name for name, (south, north) in BANDS.items() if south < high and north > low]
+
+
+def _request(url: str):
+    return urllib.request.Request(url, headers={"User-Agent": "psf-stack"})
+
+
+def _read(url: str, limit: int) -> bytes:
+    """A small file's bytes, at most ``limit`` of them."""
+    try:
+        with urllib.request.urlopen(_request(url), timeout=_TIMEOUT) as response:
+            return response.read(limit)
+    except urllib.error.URLError as error:
+        raise OSError(f"cannot download {url}: {error}") from error
+    except http.client.HTTPException as error:
+        raise OSError(f"the download of {url} broke off: {error!r}") from error
+
+
+def _listed(url: str, sha256: str) -> dict:
+    """The bands the list at ``url`` offers: name to its file's address, size and checksum."""
+    data = _read(url, _LIST_LIMIT)
+    found = hashlib.sha256(data).hexdigest()
+    if found != sha256:
+        raise OSError(f"the list of bands has the SHA-256 {found}, not {sha256}; nothing was downloaded")
+    try:
+        bands = {}
+        for name, entry in json.loads(data)["bands"].items():
+            file = entry["file"]
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", file):
+                raise ValueError(f"not a plain file name: {file!r}")
+            bands[name] = {"file": file, "url": urllib.parse.urljoin(url, file), "bytes": int(entry["bytes"]),
+                           "sha256": str(entry["sha256"]).lower()}
+        if not bands:
+            raise ValueError("it lists none")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise OSError(f"{url} is not a usable list of bands: {error!r}") from error
+    return bands
+
+
 def _digest(path: Path) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as file:
@@ -86,8 +139,7 @@ def fetch(out, url: str, sha256: str) -> bool:
     partial = out.with_name(f".{out.name}.{os.getpid()}.part")
     digest, received = hashlib.sha256(), 0
     try:
-        request = urllib.request.Request(url, headers={"User-Agent": "psf-stack"})
-        with urllib.request.urlopen(request, timeout=_TIMEOUT) as response, open(partial, "wb") as file:
+        with urllib.request.urlopen(_request(url), timeout=_TIMEOUT) as response, open(partial, "wb") as file:
             total = int(response.headers.get("Content-Length") or 0)
             tenth = 0
             while chunk := response.read(_CHUNK):
@@ -129,18 +181,52 @@ def _stopped(number, _frame):
     raise SystemExit(128 + number)  # unwinds, so that the part file is removed
 
 
+def _get(args) -> dict:
+    """Download the bands asked for; what the result says about each."""
+    url, sha256 = _source(args.url, args.sha256)
+    if args.min_altitude is not None and args.latitude is None:
+        raise _Refused("--min-altitude goes with --latitude")
+    wanted = None
+    if args.latitude is not None:
+        wanted = bands_for(args.latitude, MIN_ALTITUDE if args.min_altitude is None else args.min_altitude)
+    listed = _listed(url, sha256)
+    if wanted is None:
+        wanted = [name for name in BANDS if args.all or name in args.bands]
+    absent = [name for name in wanted if name not in listed]
+    if absent:
+        raise OSError(f"the list of bands at {url} has no {', '.join(absent)}")
+    out = Path(args.out)
+    total = sum(listed[name]["bytes"] for name in wanted)
+    print(f"bands {' '.join(wanted)}: {total / 1e9:.2f} GB in all", file=sys.stderr, flush=True)
+    done = []
+    for name in wanted:
+        entry = listed[name]
+        path = out / entry["file"]
+        downloaded = fetch(path, entry["url"], entry["sha256"])
+        done.append({"band": name, "path": str(path), "bytes": path.stat().st_size, "downloaded": downloaded})
+    return {"status": "ok", "folder": str(out), "bytes": sum(band["bytes"] for band in done), "bands": done}
+
+
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="psf-stack-fetch", description=__doc__.split(": ", 1)[1].split("\n")[0])
-    parser.add_argument("--out", required=True, help="the file to write, such as 2mass.fits")
-    parser.add_argument("--url", help="download from this address instead of the published one; needs --sha256")
-    parser.add_argument("--sha256", help="the checksum the file at --url must have")
+    parser = argparse.ArgumentParser(prog="psf-stack-fetch", description=__doc__.split(": ", 1)[1].split("\n")[0],
+                                     epilog="bands of declination: " + ", ".join(
+                                         f"{name} {low} to {high}" for name, (low, high) in BANDS.items()))
+    parser.add_argument("--out", required=True, help="folder for the bands; give it to psf-stack --catalogue")
+    which = parser.add_mutually_exclusive_group(required=True)
+    which.add_argument("--latitude", type=float, help="your latitude in degrees, south negative: the bands you can see")
+    which.add_argument("--bands", nargs="+", choices=tuple(BANDS), help="these bands")
+    which.add_argument("--all", action="store_true", help="the whole sky")
+    parser.add_argument("--min-altitude", type=float,
+                        help=f"with --latitude: the lowest altitude you image at, degrees (default {MIN_ALTITUDE:g})")
+    parser.add_argument("--url", help="use the list of bands at this address instead of the published one; "
+                                      "needs --sha256")
+    parser.add_argument("--sha256", help="the checksum the list at --url must have")
     parser.add_argument("--json", action="store_true",
                         help="print one JSON object on standard output; progress goes to standard error")
     args = parser.parse_args(argv)
     before = signal.signal(signal.SIGTERM, _stopped)
     try:
-        url, sha256 = _source(args.url, args.sha256)
-        downloaded = fetch(args.out, url, sha256)
+        result = _get(args)
     except _Refused as error:
         return _fail(args, "settings", str(error))
     except OSError as error:
@@ -149,12 +235,12 @@ def main(argv=None) -> int:
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
     finally:
         signal.signal(signal.SIGTERM, before)
-    size = Path(args.out).stat().st_size
     if args.json:
-        print(json.dumps({"status": "ok", "path": str(args.out), "bytes": size, "sha256": sha256,
-                          "downloaded": downloaded}))
+        print(json.dumps(result))
     else:
-        print(f"{args.out}: {size / 1e9:.2f} GB, {'downloaded' if downloaded else 'already there'}, SHA-256 checked")
+        for band in result["bands"]:
+            print(f"{band['path']}: {band['bytes'] / 1e9:.2f} GB, "
+                  f"{'downloaded' if band['downloaded'] else 'already there'}, SHA-256 checked")
     return 0
 
 

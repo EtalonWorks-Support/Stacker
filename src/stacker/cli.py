@@ -100,7 +100,7 @@ def main(argv=None) -> int:
     parser.add_argument("--flats", nargs="+", required=True, help="folders or files of flat frames")
     parser.add_argument("--darks", required=True, help="folder of dark frames")
     parser.add_argument("--bias", required=True, help="folder of bias frames")
-    parser.add_argument("--catalogue", required=True, help="star table of the field: 2MASS (ra, dec, j_m), or UCAC4 or Gaia DR3 columns")
+    parser.add_argument("--catalogue", required=True, help="star table: a folder of all-sky bands (see psf-stack-fetch), or a table of the field with 2MASS (ra, dec, j_m), UCAC4 or Gaia DR3 columns")
     parser.add_argument("--out", required=True, help="folder for the masters and the report")
     parser.add_argument("--cache", help="folder that keeps the calibration masters, so a later run need not build them")
     parser.add_argument("--json", action="store_true",

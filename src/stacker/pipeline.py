@@ -372,6 +372,10 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     table = None if astrometry.is_sorted_table(catalogue) else astrometry.read_table(catalogue)
     if table is not None:
         astrometry.check_columns(table)
+    else:  # any light's frame may become the reference: every one's region must be there
+        astrometry.check_cover(catalogue, [astrometry.search_region(f.header, (int(f.header["NAXIS2"]),
+                                                                               int(f.header["NAXIS1"])))
+                                           for members in by_filter.values() for f in members])
     return _Prepared(out, found, report_file, targets, table)
 
 

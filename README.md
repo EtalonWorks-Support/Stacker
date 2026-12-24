@@ -92,14 +92,34 @@ psf-stack --lights raw/light --object "My target" --flats raw/flat --darks raw/d
 The star table is any table Astropy reads. The one meant for use is the [2MASS Point Source
 Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` from IRSA, or `RAJ2000`, `DEJ2000`,
 `Jmag` as VizieR serves it); UCAC4 and Gaia DR3 columns are read too. Take a cone a little wider than the frame around
-the target. An all-sky table too large to load can instead be kept in the sorted layout that
-[`catalogue.py`](src/stacker/catalogue.py) describes, and only the stars around the pointing are read from it; no such
-table is published yet.
+the target. Or give `--catalogue` a folder of the all-sky bands (next), laid out as
+[`catalogue.py`](src/stacker/catalogue.py) describes: only the stars around the pointing are read from them.
 
-`psf-stack-fetch --out 2mass.fits` will download that table once it is published. Until then it says that none is
-available, unless given `--url` and `--sha256`. It keeps a file only if the SHA-256 matches, overwrites nothing, leaves
-no part file behind, and does nothing when the file is already there. It takes `--json`, and exits 0, 5 (no usable
-address or checksum) or 7 (the download or the file). It is the only part of the package that uses the network.
+The all-sky table comes in six bands of declination, each 30 degrees tall, because your latitude decides which of
+them you can ever image. Give the command your latitude (south negative) and it takes the bands that hold sky rising at
+least 20 degrees there (`--min-altitude` changes that), or name bands, or take the whole sky:
+
+```bash
+psf-stack-fetch --out stars/ --latitude 45
+psf-stack-fetch --out stars/ --bands n00 n30
+psf-stack-fetch --out stars/ --all
+psf-stack ... --catalogue stars/
+```
+
+| Band | Declination | Size |
+| :-- | :-- | --: |
+| `s90` | -90 to -60 | 0.08 GB |
+| `s60` | -60 to -30 | 0.20 GB |
+| `s30` | -30 to 0 | 0.26 GB |
+| `n00` | 0 to 30 | 0.25 GB |
+| `n30` | 30 to 60 | 0.19 GB |
+| `n60` | 60 to 90 | 0.07 GB |
+
+The stacker reads every band the field reaches into, and names any that is missing, with the command that gets it (a
+dry run does this before any work). **No table is published yet**, so the command says that none is available, unless
+given `--url` and `--sha256` for a list of bands. It keeps a file only if its SHA-256 matches, overwrites nothing, leaves
+no part file behind, and skips what is already there. It takes `--json`, and exits 0, 5 (no usable address, checksum or
+place) or 7 (a download or a file). It is the only part of the package that uses the network.
 
 Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames

@@ -18,6 +18,9 @@ Such a file is a FITS binary table that says ``SKYBAND`` in its table header, th
 bands it is sorted by. Its rows are ``ra`` and ``dec`` as integer microdegrees and ``j_m`` as integer millimagnitudes,
 ordered by band from the south pole and, within a band, by which of the band's equal steps of RA they fall in: as many
 steps as make each about ``SKYBAND`` degrees wide on the sky.
+
+The all-sky table may come in ``BANDS``, one file for each stretch of declination, which says ``DECMIN`` and ``DECMAX``
+in its table header. A folder of them reads as one table.
 """
 
 from bisect import bisect_left, bisect_right
@@ -25,11 +28,13 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
-from astropy.table import Table
+from astropy.table import Table, vstack
 
 _ROW = np.dtype([("ra", ">i4"), ("dec", ">i4"), ("j_m", ">i2")])
 _COLUMNS = (("ra", "J", 1e-6), ("dec", "J", 1e-6), ("j_m", "I", 1e-3))     # name, FITS form and scale
 _DEGREE = 1_000_000          # microdegrees
+# the files a released table comes in, named for their lower edge, south to north
+BANDS = {"s90": (-90, -60), "s60": (-60, -30), "s30": (-30, 0), "n00": (0, 30), "n30": (30, 60), "n60": (60, 90)}
 
 
 class LayoutError(ValueError):
@@ -51,6 +56,45 @@ def band_of(path) -> float | None:
         if Path(path).stat().st_size < hdul[1].fileinfo()["datLoc"] + header["NAXIS1"] * header["NAXIS2"]:
             raise LayoutError(f"{path} is cut short: fewer rows than its header says")
         return header["SKYBAND"]
+
+
+def _files(path) -> list:
+    """The sorted tables at ``path``: the file, or those in the folder, each with the declinations it holds."""
+    path = Path(path)
+    found = []
+    for file in sorted(path.iterdir()) if path.is_dir() else [path]:
+        if file.name.startswith(".") or band_of(file) is None:
+            continue
+        with fits.open(file) as hdul:
+            found.append((file, hdul[1].header.get("DECMIN", -90), hdul[1].header.get("DECMAX", 90)))
+    if not found:
+        raise LayoutError(f"{path} holds no star table bands; get them with psf-stack-fetch --out {path}")
+    found.sort(key=lambda entry: entry[1])
+    for (one, _, high), (other, low, _) in zip(found, found[1:]):
+        if low < high:
+            raise LayoutError(f"two tables cover the same declinations: {one.name} and {other.name}; keep one of them")
+    return found
+
+
+def check_cover(path, regions) -> None:
+    """Refuse a table at ``path`` that lacks a band one of ``regions``, ``(ra, dec, radius)``, reaches into."""
+    held = [(low, high) for _, low, high in _files(path)]
+    needed = [name for name, (low, high) in BANDS.items()
+              if any(dec - radius < high and dec + radius > low for _, dec, radius in regions)
+              and not any(a <= low and b >= high for a, b in held)]
+    if needed:
+        folder = path if Path(path).is_dir() else Path(path).parent
+        stretches = ", ".join(f"{name} (declination {BANDS[name][0]} to {BANDS[name][1]})" for name in needed)
+        raise LayoutError(f"the star table at {path} lacks the band{'s' * (len(needed) > 1)} {stretches}; "
+                          f"get {'them' if len(needed) > 1 else 'it'} with "
+                          f"psf-stack-fetch --out {folder} --bands {' '.join(needed)}")
+
+
+def read_region(path, ra: float, dec: float, radius: float) -> Table:
+    """The stars closer than ``radius`` degrees to ``(ra, dec)`` in the table or folder of bands at ``path``."""
+    check_cover(path, [(ra, dec, radius)])
+    return vstack([read_cone(file, ra, dec, radius) for file, low, high in _files(path)
+                   if dec - radius < high and dec + radius > low])
 
 
 def _separation(ra, dec, ra0: float, dec0: float):

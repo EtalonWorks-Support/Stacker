@@ -30,6 +30,7 @@ _NUMBERS = {
     "protect_radius_fwhm": "noise-model: radius protected around such a star, in FWHM",
     "hot_sigma": "master dark pixels this far above the median are replaced",
     "temperature_tolerance": "degrees C a light or the bias may differ from the darks",
+    "drizzle_pixfrac": "drizzle drop size, 0 to 1 (0: the smallest that covers the finer grid evenly)",
     "sharpness": "0 to 1: how much narrower stars raise a frame's weight (0: noise alone)",
     "min_weight": "leave out a frame whose weight is under this part of the best frame's in its filter",
     "max_fwhm": "leave out a frame whose stars are wider than this times its filter's median (0: no limit)",
@@ -39,6 +40,7 @@ _OTHERS = {
     "rejection": "rejection method",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
     "combine_flats": "one flat per filter from every night, not the nearest night's for each light",
+    "drizzle": "also write a drizzled master: off, auto (as the report advises) or a scale from 1 to 3",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
@@ -83,6 +85,10 @@ def _description(parser) -> dict:
                         for suffix, holds, unit in pipeline.OUTPUTS]
                        + [{"file": "{object}_{filter}_autocrop.fits", "unit": pipeline.OUTPUTS[0][2],
                            "holds": "with --autocrop: the master cut to the covered rectangle, the same for every filter"},
+                          {"file": "{object}_{filter}_drizzle.fits", "unit": pipeline.OUTPUTS[0][2],
+                           "holds": "with --drizzle: the master on a finer grid"},
+                          {"file": "{object}_{filter}_drizzle_weight.fits", "unit": None,
+                           "holds": "with --drizzle: the weight of each of its pixels"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
@@ -124,6 +130,7 @@ def main(argv=None) -> int:
                         help=f"{_OTHERS['mask_trails']} (default off)")
     tuning.add_argument("--combine-flats", action="store_true", default=None,
                         help=f"{_OTHERS['combine_flats']} (default off)")
+    tuning.add_argument("--drizzle", help=f"{_OTHERS['drizzle']} (default off)")
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():
@@ -175,7 +182,8 @@ def _summary(report: dict, out) -> dict:
                          "rejected_fraction": sum(rejected) / len(rejected), "median_noise": found["median_noise"],
                          "trails": len(found["trail_check"]),
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
-                         **({"autocrop": found["autocrop"]} if "autocrop" in found else {})}
+                         "drizzle_advice": found["drizzle_advice"],
+                         **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
     return {"status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],
             **({key: report[key] for key in ("autocrop", "calibration_cache") if key in report})}

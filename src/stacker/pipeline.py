@@ -30,7 +30,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, frames, memory, nights, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, register, stars, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -103,7 +103,7 @@ def _calibrate_one(job, masters_dir: str):
     return stars.resolved(stars.detect(image))
 
 
-def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape):
+def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape, keep_calibrated: bool = False):
     index, calibrated, transform = job
     stack = np.load(stack_path, mmap_mode="r+")
     stack[index] = register.warp(np.load(calibrated), transform, shape)
@@ -113,7 +113,8 @@ def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape):
     warped = np.load(flags_path, mmap_mode="r+")
     warped[index] = register.warp_nearest(flags, transform, shape)
     warped.flush()
-    os.remove(calibrated)
+    if not keep_calibrated:  # drizzle reads the frame's own pixels later
+        os.remove(calibrated)
     os.remove(_saturated_path(calibrated))
 
 
@@ -382,6 +383,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
                          f"there are {', '.join(by_filter)}")
     report_file = report_path(out, obj)
     kinds = [kind for kind, _, _ in OUTPUTS] + (["_autocrop"] if settings.autocrop else [])
+    kinds += ["_drizzle", "_drizzle_weight"] if settings.drizzle != "off" else []
     targets = [out / master_name(obj, name, kind) for name in by_filter for kind in kinds]
     existing = [p for p in (*targets, report_file) if p.exists()]
     if existing:
@@ -431,7 +433,8 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
             # every calibrated light, the registered frames of the filter with the most, and the flats
-            "temporary_disk_bytes": (sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())) * frame_bytes,
+            "temporary_disk_bytes": (sum(counts) + max(counts) * (1 if settings.drizzle == "off" else 2)
+                                     + sum(len(v) for v in found.flats.values())) * frame_bytes,
             "peak_memory_bytes": memory.peak_bytes(width, height, lights=max(counts), calibration=calibration,
                                                    rejection=settings.rejection)}
 
@@ -521,7 +524,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
-             dropped) = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+             dropped, advice, finer) = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
             excluded.extend(dropped)
             keep_rectangle &= half_covered
             header["OBJECT"] = obj
@@ -534,7 +537,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     for bit, key, meaning in MASK_KEYS:
                         kind_header[key] = (bit, meaning)
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
-            report["filters"][name] = {"master": str(out / master_name(obj, name)),
+            report["filters"][name] = {"master": str(out / master_name(obj, name)), "drizzle_advice": advice,
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
                  "rejected_fraction": float(r), "trails": found_here}
@@ -542,6 +545,17 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                                                               trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
+            if finer is not None:
+                scale, pixfrac, image, weight = finer
+                big = drizzle.scaled_header(header, scale)
+                big["DRZSCALE"] = (scale, "output pixels per input pixel, each way")
+                big["DRZPIXF"] = (pixfrac, "drizzle drop size")
+                big["BUNIT"] = OUTPUTS[0][2]
+                fits.writeto(temporary / master_name(obj, name, "_drizzle"), image, big)
+                del big["BUNIT"]
+                fits.writeto(temporary / master_name(obj, name, "_drizzle_weight"), weight, big)
+                report["filters"][name]["drizzle"] = {"scale": scale, "pixfrac": pixfrac,
+                                                     "master": str(out / master_name(obj, name, "_drizzle"))}
             print(f"{name}: {len(registered)} of {len(members)} frames, "
                   f"{100 * float(result.rejected.mean()):.2f}% of pixels rejected", flush=True)
             if trail_checks:
@@ -559,7 +573,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
         (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
         for target in (*targets, report_file):
-            os.replace(temporary / target.name, target)
+            if (temporary / target.name).exists():  # auto drizzle writes none where it advises against it
+                os.replace(temporary / target.name, target)
     return report
 
 
@@ -657,7 +672,8 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
     flags_path = temporary / "flags.npy"
     np.lib.format.open_memmap(flags_path, "w+", np.uint8, (len(registered), *shape)).flush()
     list(pool.map(partial(_warp_one, stack_path=str(stack_path), flags_path=str(flags_path),
-                          hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape), jobs))
+                          hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape,
+                          keep_calibrated=settings.drizzle != "off"), jobs))
     half_covered = _half_covered(np.load(stack_path, mmap_mode="r"))  # before anything is masked
 
     egain = float(anchor_frame.raw.header["EGAIN"])
@@ -674,13 +690,44 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
         flags.flush()
         del stack, flags
 
-    result = combine.combine(np.load(stack_path, mmap_mode="r"), scales=scales, offsets=offsets,
+    rejected_path = temporary / "rejected.npy"
+    rejected = None
+    if settings.drizzle != "off":
+        rejected = np.lib.format.open_memmap(rejected_path, "w+", bool, (len(registered), *shape))
+    result = combine.combine(np.load(stack_path, mmap_mode="r"), rejected_out=rejected, scales=scales, offsets=offsets,
                              sigmas=sigmas,
                              gain=gain, sky=sky, protect=protect, rejection=settings.rejection,
                              reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
                              widths=relative, sharpness=settings.sharpness)
     covered = np.isfinite(np.load(stack_path, mmap_mode="r"))
     mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), covered, result.coverage)
+    moves = [transform for _, transform in registered]
+    fwhm = float(np.median([n["fwhm_px"] for n in numbers]))
+    advice = drizzle.advise(fwhm, moves, shape, result.weights)
+    dropped_on = None
+    if settings.drizzle != "off":
+        scale = advice["scale"] if settings.drizzle == "auto" else float(settings.drizzle)
+        if settings.drizzle != "auto" or scale > 1:
+            pixfrac = settings.drizzle_pixfrac
+            if not pixfrac:
+                pixfrac = drizzle.choose_pixfrac(scale, moves, shape, result.weights)[0]
+            if settings.mask_trails:
+                rejected |= np.load(flags_path, mmap_mode="r") & combine.TRAIL_BIT > 0
+            hot = np.load(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy")
+
+            def own_pixels():
+                for i, ((frame, move), factor, offset) in enumerate(zip(registered, scales, offsets)):
+                    image = np.float32(factor) * np.load(frame.calibrated) + np.float32(offset)
+                    out = register.Transform(np.linalg.inv(move.matrix), 0, 0.0)
+                    bad = register.warp_nearest(rejected[i].view(np.uint8), out, image.shape).astype(bool)
+                    yield image, ~(bad | hot)
+
+            dropped_on = (scale, pixfrac, *drizzle.combine(own_pixels(), moves, weights=result.weights, shape=shape,
+                                                           scale=scale, pixfrac=pixfrac))
+        del rejected
+        rejected_path.unlink()
+        for frame, _ in registered:
+            frame.calibrated.unlink()
     stack_path.unlink()
     flags_path.unlink()
     header = fits.Header()
@@ -696,4 +743,4 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    return result, mask, header, records, checks, numbers, half_covered, registered, dropped
+    return result, mask, header, records, checks, numbers, half_covered, registered, dropped, advice, dropped_on

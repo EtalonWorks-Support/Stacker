@@ -39,6 +39,8 @@ class Settings:
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
     autocrop: bool = False
+    drizzle: str = "off"         # "off", "auto" (as advised) or a scale from 1 to 3
+    drizzle_pixfrac: float = 0.0  # 0: the smallest that covers the grid evenly
     combine_flats: bool = False  # False: each light takes its nearest night's flats
     min_weight: float = 0.05     # of the best frame's weight in its filter
     max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
@@ -47,8 +49,9 @@ class Settings:
 
 NAMES = tuple(f.name for f in fields(Settings))
 MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance", "sharpness",
-               "min_weight", "max_fwhm", "max_eccentricity")
-AT_MOST = {"sharpness": 1, "min_weight": 1, "max_eccentricity": 1}
+               "min_weight", "max_fwhm", "max_eccentricity",
+               "drizzle_pixfrac")
+AT_MOST = {"sharpness": 1, "min_weight": 1, "max_eccentricity": 1, "drizzle_pixfrac": 1}
 
 
 def _checked(name: str, value):
@@ -64,6 +67,16 @@ def _checked(name: str, value):
         if value is not None and not isinstance(value, str):
             raise SettingsError(f"reference_filter must be a filter name, not {value!r}")
         return value
+    if name == "drizzle":
+        if value in ("off", "auto"):
+            return value
+        try:
+            scale = float(value)
+        except (TypeError, ValueError):
+            scale = math.nan
+        if isinstance(value, bool) or not 1 <= scale <= 3:
+            raise SettingsError(f"drizzle must be off, auto or a scale from 1 to 3, not {value!r}")
+        return f"{scale:g}"
     number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     if not number or value < 0 or (value == 0 and name not in MAY_BE_ZERO):
         kind = "zero or more" if name in MAY_BE_ZERO else "above zero"

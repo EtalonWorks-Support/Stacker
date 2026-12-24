@@ -88,7 +88,7 @@ Python 3.11 or later. From this folder:
 
     pip install .
 
-or `uv tool install .`. It needs NumPy, SciPy and Astropy, and nothing else.
+or `uv tool install .`. It needs NumPy, SciPy, Astropy and drizzle.
 
 ## Usage
 
@@ -179,6 +179,8 @@ the report records the values used.
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
 | `combine_flats` | `--combine-flats` | false | one flat per filter from every night |
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
+| `drizzle` | `--drizzle` | off | `off`, `auto` or a scale from 1 to 3: also write a drizzled master |
+| `drizzle_pixfrac` | `--drizzle-pixfrac` | 0 | drop size as a part of an input pixel, up to 1; 0: chosen from the dither |
 | `min_weight` | `--min-weight` | 0.05 | leave out a frame weighing under this part of the best frame in its filter |
 | `max_fwhm` | `--max-fwhm` | 0 | leave out a frame with stars wider than this times its filter's median; 0: no limit |
 | `max_eccentricity` | `--max-eccentricity` | 0 | leave out a frame with stars longer than this eccentricity; 0: no limit |
@@ -205,6 +207,19 @@ Registered frames leave uneven edges, with `NaN` where no frame has data. With `
 same one for all filters (found to 4 px), with the sky coordinates moved to match and `CROPX0`, `CROPY0` saying where it
 starts in the full master, counted from 0. The full
 master, and its variance, coverage and mask, are written as before.
+
+With `drizzle`, each filter also gets `{object}_{filter}_drizzle.fits` on a finer grid, built from the calibrated frames'
+own pixels (with the [drizzle](https://github.com/spacetelescope/drizzle) library), and `_drizzle_weight.fits`, how
+much data reached each output pixel. Pixels keep the level of the input's (surface brightness), so a star's summed flux
+is `scale²` times as large. Hot pixels, rejected pixels and masked trails are left out. `--drizzle 2` (any scale 1 to 3)
+asks for one; `--drizzle auto` follows the advice below. `--drizzle-pixfrac` sets the drop size; at 0 the smallest of
+0.6 to 1 that leaves the weight even enough is chosen.
+
+Every run's report gives `drizzle_advice` per filter, whether or not you drizzle: scale 1 when stars are 3 px wide or
+more, with fewer than 15 frames, or when the frames are not dithered by sub-pixel amounts; else 1.5, or 2 for stars
+narrower than 2 px. **Expect a small gain.** On simulated stars 1.5 px wide in 30 dithered frames, 2x drizzle gave
+1.75 px against 1.78 px for the ordinary master and 1.90 px for drizzle at scale 1. The mark set beforehand (at most
+0.9 times scale 1) was missed, at 0.92. Flux and sky level were kept.
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
@@ -292,5 +307,5 @@ The licence does not grant any right to the EtalonWorks name or logos. Contribut
 
 **No release yet.** There are no tags, packages or prebuilt star files; install from a checkout.
 
-The tool needs no Gaia data. The table meant for use is the 2MASS Point Source Catalog. The package imports nothing outside itself but NumPy, SciPy
-and Astropy (all BSD-3).
+The tool needs no Gaia data. The table meant for use is the 2MASS Point Source Catalog. The package imports nothing outside itself but NumPy, SciPy,
+Astropy and drizzle (all BSD-3).

@@ -22,7 +22,6 @@ import argparse
 import hashlib
 import http.client
 import json
-import math
 import os
 import re
 import signal
@@ -202,7 +201,13 @@ def _get(args) -> dict:
     for name in wanted:
         entry = listed[name]
         path = out / entry["file"]
-        downloaded = fetch(path, entry["url"], entry["sha256"])
+        try:
+            downloaded = fetch(path, entry["url"], entry["sha256"])
+        except OSError as error:
+            if not done:
+                raise
+            kept = ", ".join(Path(band["path"]).name for band in done)
+            raise OSError(f"{error}; checked and kept: {kept}; run again for the rest") from error
         done.append({"band": name, "path": str(path), "bytes": path.stat().st_size, "downloaded": downloaded})
     return {"status": "ok", "folder": str(out), "bytes": sum(band["bytes"] for band in done), "bands": done}
 

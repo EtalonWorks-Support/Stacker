@@ -118,7 +118,8 @@ psf-stack ... --catalogue stars/
 The stacker reads every band the field reaches into, and names any that is missing, with the command that gets it (a
 dry run does this before any work). **No table is published yet**, so the command says that none is available, unless
 given `--url` and `--sha256` for a list of bands. It keeps a file only if its SHA-256 matches, overwrites nothing, leaves
-no part file behind, and skips what is already there. It takes `--json`, and exits 0, 5 (no usable address, checksum or
+no part file behind, and skips what is already there. A run that fails part way keeps the bands already checked, so that
+running it again takes only the rest. It takes `--json`, and exits 0, 5 (no usable address, checksum or
 place) or 7 (a download or a file). It is the only part of the package that uses the network.
 
 Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the

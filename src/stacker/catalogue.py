@@ -23,6 +23,7 @@ The all-sky table may come in ``BANDS``, one file for each stretch of declinatio
 in its table header. A folder of them reads as one table.
 """
 
+import shlex
 from bisect import bisect_left, bisect_right
 from pathlib import Path
 
@@ -63,12 +64,15 @@ def _files(path) -> list:
     path = Path(path)
     found = []
     for file in sorted(path.iterdir()) if path.is_dir() else [path]:
-        if file.name.startswith(".") or band_of(file) is None:
+        if file.name.startswith(".") or file.is_dir():
             continue
+        try:
+            if band_of(file) is None:
+                continue
+        except OSError as error:
+            raise OSError(f"{file}: {error}") from error
         with fits.open(file) as hdul:
             found.append((file, hdul[1].header.get("DECMIN", -90), hdul[1].header.get("DECMAX", 90)))
-    if not found:
-        raise LayoutError(f"{path} holds no star table bands; get them with psf-stack-fetch --out {path}")
     found.sort(key=lambda entry: entry[1])
     for (one, _, high), (other, low, _) in zip(found, found[1:]):
         if low < high:
@@ -83,11 +87,14 @@ def check_cover(path, regions) -> None:
               if any(dec - radius < high and dec + radius > low for _, dec, radius in regions)
               and not any(a <= low and b >= high for a, b in held)]
     if needed:
-        folder = path if Path(path).is_dir() else Path(path).parent
+        one_file = not Path(path).is_dir()
+        folder = Path(path).parent if one_file else Path(path)
         stretches = ", ".join(f"{name} (declination {BANDS[name][0]} to {BANDS[name][1]})" for name in needed)
-        raise LayoutError(f"the star table at {path} lacks the band{'s' * (len(needed) > 1)} {stretches}; "
+        short = f"the star table at {path} lacks" if held else f"{path} holds no star table bands: the field needs"
+        raise LayoutError(f"{short} the band{'s' * (len(needed) > 1)} {stretches}; "
                           f"get {'them' if len(needed) > 1 else 'it'} with "
-                          f"psf-stack-fetch --out {folder} --bands {' '.join(needed)}")
+                          f"psf-stack-fetch --out {shlex.quote(str(folder))} --bands {' '.join(needed)}"
+                          + (", and give --catalogue the folder, not one file" if one_file else ""))
 
 
 def read_region(path, ra: float, dec: float, radius: float) -> Table:

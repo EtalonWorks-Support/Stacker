@@ -5,6 +5,7 @@ import math
 import multiprocessing
 import os
 import re
+import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
@@ -314,6 +315,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         reference = _best(first)
         solution = astrometry.solve(reference.stars, table, reference.raw.header, shape,
                                     date_obs=str(reference.raw.header["DATE-OBS"]))
+        if solution.warning:
+            print(f"psf-stack: warning: {solution.warning}", file=sys.stderr, flush=True)
         protect = combine.protection_mask(reference.stars, shape, settings.protect_peak_sigma,
                                           settings.protect_radius_fwhm)
 
@@ -327,7 +330,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             "reference_filter": reference_filter,
             "reference_frame": str(reference.raw.path),
             "astrometry": {"n_matched": solution.n_matched,
-                           "median_residual_arcsec": solution.median_residual_arcsec},
+                           "median_residual_arcsec": solution.median_residual_arcsec,
+                           "warning": solution.warning},
             "excluded": excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "filters": {},

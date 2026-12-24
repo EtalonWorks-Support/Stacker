@@ -44,10 +44,20 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   and the pointing: `RA`, `DEC`, `SCALE`, `ANGLE`). One exposure length per filter.
 - Tested on one telescope and camera only. Plate solving has also been tested on simulated frames.
 - Plate solving needs 20 matched stars, and takes the pointing and scale from the headers (there is no blind solving).
-- **Plate solving can return a wrong solution.** On simulated frames made to be hard, with 20 or more stars in common
-  with the table, it was wrong (off by more than 0.2 pixel in the median or 1 pixel anywhere) on 5 of 129 frames where
-  stars are found only in the middle, and on 9 of 166 with lens distortion of up to 20 pixels at the corners. This affects
-  the coordinates in the header only, never the pixels.
+- **Plate solving can return a wrong solution**: one off by more than 0.2 pixel in the median or 1 pixel anywhere. It
+  affects the coordinates in the header only, never the pixels. Measured on simulated frames with 20 or more stars in
+  common with the table, among the solutions the tool accepted, with detection noise like that of real frames
+  (0.4 pixel):
+
+  | Simulated frames | wrong | of the wrong, warned |
+  | :-- | --: | --: |
+  | ordinary | 67 of 824 (8%), nearly all by under 1 pixel | 69% |
+  | stars only in the middle | 74 of 458 (16%), by under 1 pixel | 50% |
+  | lens distortion | 54 of 553 (10%), by up to 4 pixels (distortion of up to 20 at the corners) | 43% |
+
+  The tool prints a warning, and records it in the report (`astrometry.warning`), when fewer than 35 stars matched or the
+  fit is loose. It also marked 8% of the right solutions, and one of 24 real raw frames. **No warning is no guarantee**, and noisier
+  frames than these may fare worse.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
 - The tool does not fetch the star table itself and no fetch script is included yet.

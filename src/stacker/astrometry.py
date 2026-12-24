@@ -39,6 +39,9 @@ _CHANCE = 1e-9            # the probability of as many matches by chance
 _MIN_SOLVED = 20          # stars matched
 _MEDIAN_SIGMA_PX = 0.3    # the standard error of the fit over the frame, median
 _WORST_SIGMA_PX = 0.6     # and largest
+# an accepted solution with fewer stars or a looser fit than these is wrong more often, and says so
+_DOUBT_STARS = 35
+_DOUBT_SIGMA_PX = 0.24    # median standard error
 
 
 class AstrometryError(ValueError):
@@ -50,6 +53,7 @@ class Solution:
     wcs: WCS
     n_matched: int
     median_residual_arcsec: float
+    warning: str | None = None     # why the coordinates deserve a check, where they do
 
 
 def read_table(path) -> Table:
@@ -209,7 +213,17 @@ def _refine(start, plane, ra, dec, every, found, guess, shape, distortion: bool)
     wcs.pixel_shape = (width, height)
     matched = wcs.pixel_to_world(x, y)
     residual = matched.separation(SkyCoord(ra[keep] * u.deg, dec[keep] * u.deg)).arcsec
-    return Solution(wcs, int(keep.size), float(np.median(residual)))
+    return Solution(wcs, int(keep.size), float(np.median(residual)), _doubt(int(keep.size), median))
+
+
+def _doubt(matched: int, median_sigma: float) -> str | None:
+    """What makes an accepted solution less sure than most, in words."""
+    reasons = []
+    if matched < _DOUBT_STARS:
+        reasons.append(f"only {matched} stars matched")
+    if median_sigma > _DOUBT_SIGMA_PX:
+        reasons.append(f"the fit's standard error is {median_sigma:.2f} px")
+    return f"check the coordinates before relying on them: {' and '.join(reasons)}" if reasons else None
 
 
 def _curved(x, y, rx, ry, shape) -> bool:

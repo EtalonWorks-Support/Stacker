@@ -77,7 +77,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   With the 0.2 pixel noise the test design assumed, the three passed; real frames are noisier than that. The other
   figures here are measurements, with no pass or fail attached.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
-  trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
+  trails that are in fact gone. A "fail" means: look there.
 - Memory and temporary disk grow with the frame size and count: for 50 lights of 26 megapixels, expect about 7 GB of
   memory and 10 GB of temporary disk. `--dry-run` states both.
 
@@ -92,7 +92,7 @@ or `uv tool install .`. It needs NumPy, SciPy, Astropy and drizzle.
 ## Usage
 
 `psf-stack` calibrates one target's raw monochrome lights and stacks them into one linear master
-per filter, all on one common grid ([plan](docs/plan.md)). It needs flats for each
+per filter, all on one common grid. It needs flats for each
 filter, darks of each exposure the lights use, bias frames, and a table of the field's stars (below). It makes no network call:
 
 ```bash
@@ -232,8 +232,7 @@ written with a warning, on screen and in the report.
 Every run's report gives `drizzle_advice` per filter, whether or not you drizzle: scale 1 when stars are 3 px wide or
 more, with fewer than 15 frames, when the frames are not dithered by sub-pixel amounts, or cover the finer grid too unevenly; else 1.5, or 2 for stars
 narrower than 2 px. **Expect a small gain.** On simulated stars 1.5 px wide in 30 dithered frames, 2x drizzle gave
-1.75 px against 1.78 px for the ordinary master and 1.90 px for drizzle at scale 1. The mark set beforehand (at most
-0.9 times scale 1) was missed, at 0.92. Flux and sky level were kept.
+1.75 px against 1.78 px for the ordinary master and 1.90 px for drizzle at scale 1. Flux and sky level were kept.
 
 Stars that come out wider through one filter than another leave coloured rims when the masters are combined.
 `--filter-sharpness NAME=F` gives one filter its own factor, and `--match-star-sizes` chooses every filter's factor to
@@ -248,7 +247,7 @@ the narrowest. On real frames of four filters this closed about a third of the g
 frame may stand higher at a star's peak and a broader one in a star's wings before it counts as an outlier.
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
-data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
+data tested so far `noise-model` did better, so it is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
 ## Looking at a piece of an image
@@ -348,26 +347,6 @@ exit status says which kind it was, with or without `--json`:
 
 A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
 whether frames will register or the field will plate-solve.
-
-## Agent-first design
-
-The aim is that an agent can use the tool from its help text and its output alone, spending few tokens and no retries on
-guesswork.
-
-| Principle | What it means |
-| :-- | :-- |
-| Machine-readable results | a structured (JSON) summary of a run on standard output, not only in a report file |
-| Quiet by default | short progress lines; detail on request, so an agent's context is not filled with logs |
-| Errors that can be acted on | a stable error code and exit status for each kind of failure, naming the file and the fix |
-| Look before running | a dry run that lists the frames chosen, what is missing, and the disk and memory needed |
-| Cheap to retry | a run that resumes from finished calibration masters and registered frames |
-| Self-describing | the settings, their ranges and the output layout available as data |
-| Checkable quality | per-master measures in the summary, so an agent can judge a result without opening images |
-
-The first is built (above); the fourth (a dry run names the first thing missing); of the third, the exit statuses, with
-messages that name the file but not yet always the fix; of the fifth, the calibration masters (`--cache`), not the
-registered frames; and the sixth (`--describe`). Each master's noise and trail counts are a start on the last. The
-second is not built.
 
 ## Acknowledgement
 

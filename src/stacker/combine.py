@@ -17,7 +17,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import binary_dilation, maximum_filter
+from scipy.ndimage import binary_dilation, gaussian_filter
 
 from .stars import mesh_background
 
@@ -102,19 +102,11 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
         weight *= (widths / widths.min()) ** (-2 * sharpness)
     weight = (weight / weight.sum()).astype(np.float32)
 
-    halo, reach = 1, 0  # rows beyond the strip that its rejection looks at
-    peaked, winged = np.zeros(n, np.float32), np.zeros(n, np.float32)
-    if widths is not None:
-        widths = np.asarray(widths, np.float64)
-        gained = (np.median(widths) / widths) ** 2  # the peak of a frame's star, in peaks of the median frame's
-        peaked = np.maximum(gained - 1, 0).astype(np.float32)
-        winged = np.where(gained < 1, np.minimum(gained, 1 - gained), 0).astype(np.float32)
-        if winged.any():
-            reach = int(np.ceil(widths.max()))
-            halo = reach + 1
-
     meshes, reference = sky or sky_meshes(stack, scales, offsets, rows_per_strip)
     sky = float(np.median(reference[::4, ::4]))
+    seeing = None
+    if rejection == "noise-model" and widths is not None:
+        seeing = _Seeing(stack, scales, offsets, meshes, reference, widths, sky_sigma, rows_per_strip)
 
     image = np.full((height, width), np.nan, np.float32)
     variance = np.full((height, width), np.nan, np.float32)
@@ -122,7 +114,7 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     n_rejected, n_covered = np.zeros(n, np.int64), np.zeros(n, np.int64)
     for y0 in range(0, height, rows_per_strip):
         y1 = min(y0 + rows_per_strip, height)
-        lo, hi = max(y0 - halo, 0), min(y1 + halo, height)  # for the growth of rejected pixels and the wings
+        lo, hi = max(y0 - 1, 0), min(y1 + 1, height)  # one row of halo for the growth of rejected pixels
         values = scales[:, None, None] * stack[:, lo:hi] + offsets[:, None, None]
         levelled = values - (meshes[:, lo:hi].astype(np.float32) - reference[lo:hi])
         covered = np.isfinite(values)
@@ -132,12 +124,12 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
             limit_common = scales[:, None, None] * signal / gain + (signal_term * signal) ** 2
             deviation = levelled - median
             limit = reject_sigma * np.sqrt(sky_sigma[:, None, None] ** 2 + limit_common)
-            seeing = peaked[:, None, None] * signal
-            if reach:
-                seeing = seeing + winged[:, None, None] * maximum_filter(signal, 2 * reach + 1)
-            out = (deviation > limit + seeing) | (deviation < -limit)
+            high, low = deviation > limit, deviation < -limit
+            if seeing is not None:
+                seeing.allow(high, deviation - limit, lo, hi)
+            out = high | low
             allowed = ~protect[lo:hi]
-            high = out & (deviation > 0) & allowed
+            high &= allowed
             grown = binary_dilation(high, structure=np.ones((1, 3, 3), bool))
             keep = covered & ~((out | grown) & allowed)
         elif rejection == "winsorized":
@@ -166,6 +158,48 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
             variance[y0:y1] = np.where(count >= 2, spread / (effective - 1), np.nan)
     n_effective = float(1.0 / np.sum(weight.astype(np.float64) ** 2))
     return Stack(image, variance, coverage, weight, n_rejected / np.maximum(n_covered, 1), n_effective)
+
+
+class _Seeing:
+    """What a change of seeing alone would add to each frame, read off the median of the frames.
+
+    A frame broader than the median is the median blurred to its star width: where that stands above the median, in a
+    star's wings, the frame may too. A frame sharper than the median has no such exact form; where the median stands
+    above its own blur by the difference of the widths, at a star's peak, it is scaled so that a Gaussian star comes out
+    exact. Flat sky and even slopes are the same under a blur, so nothing extra is allowed there."""
+
+    def __init__(self, stack, scales, offsets, meshes, reference, widths, sky_sigma, rows_per_strip: int):
+        widths = np.asarray(widths, np.float64)
+        middle = float(np.median(widths))
+        # the Gaussian that takes the narrower of each frame and the median to the wider, from their widths
+        self.blur = np.round(np.sqrt(np.abs(widths ** 2 - middle ** 2) / (8 * np.log(2))) * 4) / 4
+        self.broader = widths > middle
+        self.factor = np.where(self.broader, 1.0, 2 * (middle / widths) ** 2 - 1)
+        self.reach = int(3 * self.blur.max() + 0.5)
+        # twice the noise of the median: less than this is not told apart from noise
+        self.floor = 2 * 1.25 * float(np.median(sky_sigma)) / np.sqrt(len(widths))
+        height = stack.shape[1]
+        self.median = np.empty(stack.shape[1:], np.float32)
+        for y0 in range(0, height, rows_per_strip):
+            part = slice(y0, min(y0 + rows_per_strip, height))
+            values = scales[:, None, None] * stack[:, part] + offsets[:, None, None]
+            values -= meshes[:, part].astype(np.float32) - reference[part]
+            self.median[part] = _median(values, np.isfinite(values))
+        self.median[~np.isfinite(self.median)] = np.median(reference[::4, ::4])  # no frame covers: plain sky
+
+    def allow(self, high, over, lo: int, hi: int) -> None:
+        """Unmark in ``high`` the pixels of rows ``lo`` to ``hi`` whose excess ``over`` the limit a change of seeing
+        explains."""
+        top, bottom = max(lo - self.reach, 0), min(hi + self.reach, len(self.median))
+        median, inner = self.median[top:bottom], slice(lo - top, hi - top)
+        blurred = {}
+        for i, (size, broader, factor) in enumerate(zip(self.blur, self.broader, self.factor)):
+            if size == 0 or not high[i].any():
+                continue
+            if size not in blurred:
+                blurred[size] = gaussian_filter(median, size, truncate=3)[inner]
+            gained = blurred[size] - median[inner] if broader else median[inner] - blurred[size]
+            high[i] &= over[i] > factor * np.maximum(gained - self.floor, 0)
 
 
 def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):

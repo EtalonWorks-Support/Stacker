@@ -610,7 +610,7 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
         if len(registered) < _MIN_FRAMES:
             raise StackError(f"{name}: only {len(registered)} frames are within the limits; "
                              f"{Path(dropped[0]['file']).name}: {dropped[0]['reason']}")
-        measured = _grade(registered, reference)  # against the frames that stay
+        measured = _grade(registered, reference)  # the kept frames' figures, against the best of those that stay
     anchor_frame, scales, numbers = measured.anchor, measured.scales, measured.numbers
     offsets = [anchor_frame.stars.sky - scale * frame.stars.sky for (frame, _), scale in zip(registered, scales)]
     relative = [n["relative_fwhm"] for n in numbers]

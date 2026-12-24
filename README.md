@@ -191,7 +191,8 @@ The report gives each frame's weight and star width, and the master's header the
 
 The report gives for every frame its star width (`fwhm_px`), `eccentricity` (the median over bright stars, 0 for round)
 and `relative_snr` (1 for the filter's best). A frame left out by `min_weight`, `max_fwhm` or `max_eccentricity` is
-listed under `excluded` with those figures and the reason. Noise makes a faint frame's stars read somewhat longer than
+listed under `excluded` with the reason and its figures, which compare it with the frames there were before any was left
+out. Noise makes a faint frame's stars read somewhat longer than
 they are, so read a few reports before choosing `max_eccentricity`.
 
 Registered frames leave uneven edges, with `NaN` where no frame has data. With `autocrop`, each filter also gets

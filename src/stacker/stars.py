@@ -40,9 +40,9 @@ class Stars:
     fwhm: np.ndarray
     sky: float
     sigma: float
-    ecc: np.ndarray = field(default_factory=lambda: np.zeros(0))  # eccentricity, sqrt(1 - (minor / major) ** 2)
     saturated_x: np.ndarray = field(default_factory=lambda: np.zeros(0))
     saturated_y: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    ecc: np.ndarray = field(default_factory=lambda: np.zeros(0))  # eccentricity, sqrt(1 - (minor / major) ** 2)
 
 
 def sky_level(image: np.ndarray) -> tuple[float, float]:

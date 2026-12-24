@@ -117,6 +117,13 @@ def detect(image: np.ndarray, max_stars: int = _MAX_STARS) -> Stars:
                  saturated_y=saturated[1])
 
 
+def width_of(star: np.ndarray) -> float:
+    """The width ``detect`` would give a noise-free star at the middle of ``star``, a square at least 45 px across."""
+    centre = star.shape[0] // 2
+    area = int((star > 0.1 * star.max()).sum())
+    return _measure(star, star, np.ones(star.shape, bool), centre, centre, area)[4]
+
+
 def _measure(image, residual, finite, y0, x0, area):
     """``(x, y, flux, peak, fwhm, eccentricity)`` by Gaussian-weighted moments, or None for a clipped source."""
     half = int(np.clip(np.sqrt(area), 6, 20))

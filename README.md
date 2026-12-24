@@ -177,6 +177,8 @@ the report records the values used.
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
+| `filter_sharpness` | `--filter-sharpness` | none | `NAME=F`: one filter's own sharpness factor |
+| `match_star_sizes` | `--match-star-sizes` | false | choose each filter's factor to bring star sizes together |
 | `combine_flats` | `--combine-flats` | false | one flat per filter from every night |
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
 | `drizzle` | `--drizzle` | off | `off`, `auto` or a scale from 1 to 3: also write a drizzled master |
@@ -227,6 +229,13 @@ more, with fewer than 15 frames, when the frames are not dithered by sub-pixel a
 narrower than 2 px. **Expect a small gain.** On simulated stars 1.5 px wide in 30 dithered frames, 2x drizzle gave
 1.75 px against 1.78 px for the ordinary master and 1.90 px for drizzle at scale 1. The mark set beforehand (at most
 0.9 times scale 1) was missed, at 0.92. Flux and sky level were kept.
+
+Stars that come out wider through one filter than another leave coloured rims when the masters are combined.
+`--filter-sharpness NAME=F` gives one filter its own factor, and `--match-star-sizes` chooses every filter's factor to
+bring the masters' star widths as close as weighting can: no master gets narrower than its sharpest weighting allows, and
+none is weighted to be wider. For each filter the report gives `star_size` (the factor, the width predicted at 0 and at
+the factor, the width measured on the master, and the noise against factor 0), and `star_size_ratio`, the widest over
+the narrowest. On real frames of four filters this closed about a third of the gap.
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.

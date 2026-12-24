@@ -44,12 +44,14 @@ _OTHERS = {
     "combine_flats": "one flat per filter from every night, not the nearest night's for each light",
     "drizzle": "also write a drizzled master: off, auto (as the report advises) or a scale from 1 to 3",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
+    "filter_sharpness": "one filter's own sharpness factor, as NAME=factor (give the flag again for more)",
+    "match_star_sizes": "choose each filter's sharpness factor to bring the masters' star sizes together",
     "flag_outliers": "list what differs from the other frames and is not clearly a satellite, sensor fault or cosmic ray",
     "keep_outliers": "keep a listed item in the stack (its id; give the flag again for more)",
     "remove_outliers": "leave a listed item out of the stack (its id; give the flag again for more)",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
-_FLAGS = {"flag_outliers": "--no-flag-outliers", "keep_outliers": "--keep-outlier", "remove_outliers": "--remove-outlier"}
+_FLAGS = {"filter_sharpness": "--filter-sharpness", "flag_outliers": "--no-flag-outliers", "keep_outliers": "--keep-outlier", "remove_outliers": "--remove-outlier"}
 # one exit status for each kind of failure, so a caller can act without reading the message
 _EXITS = {
     "ok": (0, "done, or a dry run that found nothing in the way"),
@@ -147,6 +149,9 @@ def main(argv=None) -> int:
                         help="do not list what differs between frames (listing is on by default)")
     for name in ("keep_outliers", "remove_outliers"):
         tuning.add_argument(_FLAGS[name], dest=name, action="append", metavar="ID", help=_OTHERS[name])
+    tuning.add_argument("--filter-sharpness", action="append", metavar="NAME=F", help=_OTHERS["filter_sharpness"])
+    tuning.add_argument("--match-star-sizes", action="store_true", default=None,
+                        help=f"{_OTHERS['match_star_sizes']} (default off)")
     tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():
         tuning.add_argument("--" + name.replace("_", "-"), type=float,
@@ -198,6 +203,7 @@ def _summary(report: dict, out) -> dict:
                          "trails": len(found["trail_check"]),
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
                          "drizzle_advice": found["drizzle_advice"],
+                         "star_size": found["star_size"],
                          **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "in_stack", "lineup")
     listed = report.get("outliers")
@@ -205,6 +211,7 @@ def _summary(report: dict, out) -> dict:
                              "strongest": [{k: item[k] for k in brief} for item in listed["strongest"]]}} if listed else {}
     return {**outliers, "status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],
+            "star_size_ratio": report["star_size_ratio"],
             **({key: report[key] for key in ("autocrop", "calibration_cache") if key in report})}
 
 

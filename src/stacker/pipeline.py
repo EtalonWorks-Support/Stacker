@@ -22,7 +22,7 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from functools import partial
 from pathlib import Path
 
@@ -32,7 +32,7 @@ from astropy.time import Time
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, outliers, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, outliers, register, stars, starsize, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -396,6 +396,9 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
         for key in _LIGHT_NUMBERS:
             _number(frame, key)
+    unknown = sorted({pair.rpartition("=")[0] for pair in settings.filter_sharpness} - set(by_filter))
+    if unknown:
+        raise StackError(f"filter_sharpness names no lights: {', '.join(unknown)}; there are {', '.join(by_filter)}")
     if settings.reference_filter is not None and settings.reference_filter not in by_filter:
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")
@@ -546,6 +549,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             if parts is None or parts[0] not in by_filter:
                 not_found.append(identifier)
         # the reference filter first: its calibrated frames are on disk already
+        prepared_filters, factors = {}, {}
         for name in sorted(by_filter, key=lambda n: n != reference_filter):
             members = first if name == reference_filter else calibrated_frames(name)
             registered = []
@@ -558,10 +562,20 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
+            prepared_filters[name] = (len(members), *_within_limits(registered, reference, name, settings))
+        own = {pair.rpartition("=")[0]: float(pair.rpartition("=")[2]) for pair in settings.filter_sharpness}
+        frames_of = {name: ([n["relative_snr"] for n in measured.numbers], [n["fwhm_px"] for n in measured.numbers])
+                     for name, (_, _, measured, _) in prepared_filters.items()}
+        factors = dict.fromkeys(prepared_filters, settings.sharpness)
+        if settings.match_star_sizes:
+            factors = starsize.match(frames_of)
+        factors.update(own)
+
+        for name, (n_members, registered, measured, dropped) in prepared_filters.items():
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
-             dropped, advice, finer, listed) = _stack_filter(
-                 registered, reference, name, temporary, shape, protect, pool, settings,
-                 {f.path: i for i, f in enumerate(by_filter[name])})
+             advice, finer, listed) = _stack_filter(
+                 registered, measured, reference, name, temporary, shape, protect, pool,
+                 replace(settings, sharpness=factors[name]), {f.path: i for i, f in enumerate(by_filter[name])})
             excluded.extend(dropped)
             keep_rectangle &= half_covered
             header["OBJECT"] = obj
@@ -582,6 +596,13 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                                                               trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
+            on_master = stars.detect(np.nan_to_num(result.image, nan=float(np.nanmedian(result.image))))
+            report["filters"][name]["star_size"] = {
+                "sharpness": factors[name],
+                "predicted_fwhm_px_unweighted": round(starsize.predicted(*frames_of[name], 0.0), 3),
+                "predicted_fwhm_px": round(starsize.predicted(*frames_of[name], factors[name]), 3),
+                "fwhm_px": round(float(np.median(on_master.fwhm)), 3) if len(on_master.fwhm) else None,
+                "noise_cost": round(starsize.noise_cost(*frames_of[name], factors[name]), 3)}
             if listed:
                 items = _outlier_items(name, listed, registered, solution.wcs)
                 flagged.extend(items)
@@ -609,13 +630,15 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 if warning := drizzle.uneven(weight):
                     print(f"psf-stack: warning: {name} drizzle: {warning}", file=sys.stderr, flush=True)
                     report["filters"][name]["drizzle"]["warning"] = warning
-            print(f"{name}: {len(registered)} of {len(members)} frames, "
+            print(f"{name}: {len(registered)} of {n_members} frames, "
                   f"{100 * float(result.rejected.mean()):.2f}% of pixels rejected", flush=True)
             if trail_checks:
                 passed = sum(c["passes"] is True for c in trail_checks)
                 print(f"{name}: {len(trail_checks)} trail{'s' * (len(trail_checks) > 1)} found, "
                       f"{'masked' if settings.mask_trails else 'not masked'}; "
                       f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
+        sizes = [found_here["star_size"]["fwhm_px"] for found_here in report["filters"].values()]
+        report["star_size_ratio"] = round(max(sizes) / min(sizes), 3) if all(sizes) else None
         if settings.flag_outliers:
             flagged.sort(key=lambda t: -t["significance"])
             for identifier in not_found:
@@ -802,8 +825,8 @@ def _minutes(header) -> float:
     return (Time(str(header["DATE-OBS"])).unix + float(header["EXPOSURE"]) / 2) / 60
 
 
-def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings, order):
-    """Normalise one filter's registered frames to its best frame, then reject and combine them."""
+def _within_limits(registered, reference, name, settings):
+    """One filter's frames that the limits leave in, their figures, and those left out."""
     measured = _grade(registered, reference, settings)
     _spare_the_heaviest(measured, name)
     dropped = [{"file": str(frame.raw.path), "reason": reason, **numbers}
@@ -818,6 +841,11 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
             raise StackError(f"{name}: only {len(registered)} frames are within the limits; "
                              f"{Path(dropped[0]['file']).name}: {dropped[0]['reason']}")
         measured = _grade(registered, reference)  # the kept frames' figures, against the best of those that stay
+    return registered, measured, dropped
+
+
+def _stack_filter(registered, measured, reference, name, temporary, shape, protect, pool, settings, order):
+    """Normalise one filter's registered frames to its best frame, then reject and combine them."""
     anchor_frame, scales, numbers = measured.anchor, measured.scales, measured.numbers
     offsets = [anchor_frame.stars.sky - scale * frame.stars.sky for (frame, _), scale in zip(registered, scales)]
     relative = [n["relative_fwhm"] for n in numbers]
@@ -938,4 +966,4 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    return result, mask, header, records, checks, numbers, half_covered, registered, dropped, advice, dropped_on, listed
+    return result, mask, header, records, checks, numbers, half_covered, registered, advice, dropped_on, listed

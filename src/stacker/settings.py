@@ -39,6 +39,8 @@ class Settings:
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
     autocrop: bool = False
+    filter_sharpness: tuple = ()     # "NAME=factor": one filter's own factor
+    match_star_sizes: bool = False   # choose each filter's factor to bring the star sizes together
     drizzle: str = "off"         # "off", "auto" (as advised) or a scale from 1 to 3
     drizzle_pixfrac: float = 0.0  # 0: the smallest that covers the grid evenly
     combine_flats: bool = False  # False: each light takes its nearest night's flats
@@ -64,11 +66,24 @@ def _checked(name: str, value):
         if value not in combine.METHODS:
             raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
         return value
+    if name == "filter_sharpness":
+        pairs = [f"{k}={v}" for k, v in value.items()] if isinstance(value, dict) else value
+        out = []
+        for pair in pairs if isinstance(pairs, (list, tuple)) else [pairs]:
+            filter_name, _, factor = str(pair).rpartition("=")
+            try:
+                number = float(factor)
+            except ValueError:
+                number = math.nan
+            if not filter_name or not 0 <= number <= 1:
+                raise SettingsError(f"filter_sharpness must be NAME=factor with a factor from 0 to 1, not {pair!r}")
+            out.append(f"{filter_name}={number:g}")
+        return tuple(out)
     if name in ("keep_outliers", "remove_outliers"):
         if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")
         return tuple(value)
-    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers"):
+    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers", "match_star_sizes"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value

@@ -250,6 +250,39 @@ frame may stand higher at a star's peak and a broader one in a star's wings befo
 data tested so far `noise-model` did better, so it is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
+## Matching star sizes between filters
+
+For colour pictures, `psf-stack-match` blurs the masters of the filters you choose until their stars have one shape, so
+that combined colours have no rims. Nothing runs it unless you do, and it changes no master: it writes new files.
+
+```bash
+psf-stack-match --report masters/M_74_report.json --filters Red Green Blue --out matched/
+```
+
+Leave luminance out of `--filters` to keep it sharp. **Matched files are for pictures, not for measurement or science:**
+blurring loses detail, correlates the noise of neighbouring pixels and changes the point spread function, so do not do
+photometry on them or model a point spread function from them. Their headers carry `PSFMATCH = T` and a comment saying
+so, and matched files are refused as input.
+
+The filter with the widest stars is matched to (`--target` names another). The whole point spread function is matched,
+wings and elongation with it, not the width alone: each other master is convolved with a kernel fitted to the two
+filters' stars. A kernel is never negative and sums to 1, so it cannot sharpen or ring, and it keeps flux. Where another
+filter cannot be brought to the target by blurring alone, as when two filters are elongated differently, the target
+is blurred a little too, and the run says by how much. Where one kernel per filter does not match every part of the
+field, several are used and blended (`--grid` sets how many each way).
+
+Blurring cannot take wings away. If a sharper filter has wider wings than the target (a halo from its optics or filter,
+say), the report gives `matched: false` with the reason, and the screen says so too. Saturated star cores are clipped
+before matching, so their colours are not matched.
+
+For each filter it writes `{master}_matched.fits`, `_matched_variance.fits`, `_matched_mask.fits` (the last two where
+the master has its own variance and mask; it says where not) and `_matched_kernels.fits`, and one `{object}_match_report.json` with each filter's star width and elongation before and
+after. The variance is carried through the kernels, for each pixel on its own; because neighbouring pixels are now
+correlated, a sum over many pixels has more noise than those variances add up to, by up to `noise_area_factor` in the
+report. No coverage map is written: a count of frames does not describe a blurred pixel. In the mask, bits 1, 2 and 4
+spread with the blur and bit 16 marks pixels whose kernel reached where there is no data. It needs at least five bright,
+unsaturated stars standing alone. `--describe` prints the interface, and `--json` the report.
+
 ## Looking at a piece of an image
 
 Agents cannot read FITS. `psf-stack-region` hands a square of a frame or master back as a PNG picture, with statistics:

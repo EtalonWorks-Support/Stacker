@@ -461,15 +461,20 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
                       *(len(v) for by_night in found.flats.values() for v in by_night.values()))
     counts = [len(members) for members in found.lights.values()]
     finer = {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
-    # every calibrated light, the registered frames of the filter with the most, and the flats
-    # (every filter is calibrated before any is stacked, each light with its saturation mask)
-    frames_on_disk = 1.25 * sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())
+    # the calibrated lights, each with its saturation mask, the registered frames of the filter with the most, and the
+    # flats. One filter is calibrated at a time, unless star sizes are matched, which needs them all first
+    calibrated = sum(counts) if settings.match_star_sizes else max(counts)
+    frames_on_disk = 1.25 * calibrated + max(counts) + sum(len(v) for v in found.flats.values())
     if finer:  # its calibrated frames stay for the drizzle, and each filter's finer master
         frames_on_disk += max(counts) + 2 * finer ** 2 * len(counts)
     if settings.flag_outliers:  # the count of frames at each pixel, and what rejection is to leave in
         frames_on_disk += max(counts) * 0.25 + 0.5
     if finer or settings.flag_outliers:  # what rejection took from each frame
         frames_on_disk += max(counts) * 0.25
+    # each finished filter's master, variance, coverage and mask wait there until the end; cropped, one more copy
+    frames_on_disk += (3.75 if settings.autocrop else 2.75) * len(counts)
+    # before the lights, the raw frames of one calibration set, with the masters made so far
+    frames_on_disk = max(frames_on_disk, 0.5 * calibration + sum(len(v) for v in found.flats.values()))
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
                                "flats": len({p for v in found.flats[name].values() for p in v}),
@@ -499,9 +504,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         temporary = Path(temporary)
         kept = cache.Cache(keep)
         bias_key = cache.fingerprint(bias_paths)
-        bias_master = kept.master("bias", bias_key, partial(calibrate.master, bias_paths))
+        bias_master = kept.master("bias", bias_key, partial(calibrate.master, bias_paths, scratch=temporary))
         for exposure, paths in dark_paths.items():
-            dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths))
+            dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths, scratch=temporary))
             np.save(temporary / f"dark_{exposure:g}.npy", dark)
             np.save(temporary / f"hot_{exposure:g}.npy", calibrate.hot_pixels(dark, settings.hot_sigma))
         order = {name: i for i, name in enumerate(by_filter)}
@@ -509,7 +514,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             for flat_night, paths in by_night.items():
                 label = f"flat {_safe(name)}" + (f" {flat_night}" if flat_night else "")
                 flat = kept.master(label, cache.fingerprint(paths, bias_key),
-                                   partial(calibrate.master_flat, paths, bias_master))
+                                   partial(calibrate.master_flat, paths, bias_master, scratch=temporary))
                 np.save(temporary / _flat_file(order[name], flat_night), flat)
         shape = dark.shape
         del bias_master, dark, flat
@@ -567,10 +572,10 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             parts = outliers.named(identifier)
             if parts is None or parts[0] not in by_filter:
                 not_found.append(identifier)
-        # the reference filter first: its calibrated frames are on disk already
-        prepared_filters, factors = {}, {}
         own = {pair.rpartition("=")[0]: float(pair.rpartition("=")[2]) for pair in settings.filter_sharpness}
-        for name in sorted(by_filter, key=lambda n: n != reference_filter):
+
+        def prepare(name):
+            """One filter's frames calibrated, registered and held to the limits."""
             members = first if name == reference_filter else calibrated_frames(name)
             registered = []
             for frame in members:
@@ -583,29 +588,36 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
             first_factor = own.get(name, 0.0 if settings.match_star_sizes else settings.sharpness)
-            prepared_filters[name] = (len(members), *_within_limits(registered, reference, name,
-                                                                    replace(settings, sharpness=first_factor)))
-        frames_of = {name: ([n["relative_snr"] for n in measured.numbers], [n["fwhm_px"] for n in measured.numbers])
-                     for name, (_, _, measured, _) in prepared_filters.items()}
-        factors = dict.fromkeys(prepared_filters, settings.sharpness)
-        if settings.match_star_sizes:
+            return (len(members), *_within_limits(registered, reference, name,
+                                                  replace(settings, sharpness=first_factor)))
+
+        def figures(measured):
+            return [n["relative_snr"] for n in measured.numbers], [n["fwhm_px"] for n in measured.numbers]
+
+        # the reference filter first: its calibrated frames are on disk already
+        names = sorted(by_filter, key=lambda n: n != reference_filter)
+        if settings.match_star_sizes:  # the factors rest on every filter's frames: all are prepared before any is stacked
+            prepared_filters = {name: prepare(name) for name in names}
+            frames_of = {name: figures(measured) for name, (_, _, measured, _) in prepared_filters.items()}
             factors = starsize.match(frames_of, {n: f for n, f in own.items() if n in frames_of})
             for name, (n_members, registered, measured, dropped) in prepared_filters.items():
                 if factors[name] and name not in own:  # the weight limit again, on the weights that will be used
                     registered, measured, more = _within_limits(registered, reference, name,
                                                                 replace(settings, sharpness=factors[name]))
                     prepared_filters[name] = (n_members, registered, measured, dropped + more)
-                    frames_of[name] = ([n["relative_snr"] for n in measured.numbers],
-                                       [n["fwhm_px"] for n in measured.numbers])
-        else:
-            factors.update(own)
+            each = iter(prepared_filters.items())
+        else:  # one filter at a time, so that only its calibrated frames are on disk
+            factors = {name: own.get(name, settings.sharpness) for name in names}
+            each = ((name, prepare(name)) for name in names)
 
-        for name, (n_members, registered, measured, dropped) in prepared_filters.items():
+        dropped_by_limits = []  # listed after every frame that did not register
+        for name, (n_members, registered, measured, dropped) in each:
+            frames_of_it = figures(measured)
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
              advice, finer, listed, normalised) = _stack_filter(
                  registered, measured, reference, name, temporary, shape, protect, pool,
                  replace(settings, sharpness=factors[name]), {f.path: i for i, f in enumerate(by_filter[name])})
-            excluded.extend(dropped)
+            dropped_by_limits.extend(dropped)
             keep_rectangle &= half_covered
             header["OBJECT"] = obj
             header.update(solution.wcs.to_header(relax=True))
@@ -632,10 +644,10 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             on_master = stars.detect(np.nan_to_num(result.image, nan=float(np.nanmedian(result.image))))
             report["filters"][name]["star_size"] = {
                 "sharpness": factors[name],
-                "predicted_fwhm_px_unweighted": round(starsize.predicted(*frames_of[name], 0.0), 3),
-                "predicted_fwhm_px": round(starsize.predicted(*frames_of[name], factors[name]), 3),
+                "predicted_fwhm_px_unweighted": round(starsize.predicted(*frames_of_it, 0.0), 3),
+                "predicted_fwhm_px": round(starsize.predicted(*frames_of_it, factors[name]), 3),
                 "fwhm_px": round(float(np.median(on_master.fwhm)), 3) if len(on_master.fwhm) else None,
-                "noise_cost": round(starsize.noise_cost(*frames_of[name], factors[name]), 3)}
+                "noise_cost": round(starsize.noise_cost(*frames_of_it, factors[name]), 3)}
             if listed:
                 items = _outlier_items(name, listed, registered, solution.wcs)
                 flagged.extend(items)
@@ -673,6 +685,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                       f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
         sizes = [found_here["star_size"]["fwhm_px"] for found_here in report["filters"].values()]
         report["star_size_ratio"] = round(max(sizes) / min(sizes), 3) if all(sizes) else None
+        excluded.extend(dropped_by_limits)
         if settings.flag_outliers:
             flagged.sort(key=lambda t: -t["significance"])
             for identifier in not_found:
@@ -872,8 +885,9 @@ def _spare_the_heaviest(measured: "_Grades", name: str) -> None:
               file=sys.stderr, flush=True)
 
 
-def _half_covered(stack, rows_per_strip: int = 256) -> np.ndarray:
+def _half_covered(stack) -> np.ndarray:
     """Where at least half of the registered frames have data."""
+    rows_per_strip = memory.strip_rows(len(stack), stack.shape[2])
     count = np.zeros(stack.shape[1:], np.int32)
     for y in range(0, stack.shape[1], rows_per_strip):
         count[y:y + rows_per_strip] = np.isfinite(stack[:, y:y + rows_per_strip]).sum(axis=0)
@@ -1004,8 +1018,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
         if settings.drizzle == "off":
             del rejected
             rejected_path.unlink()
-    covered = np.isfinite(np.load(stack_path, mmap_mode="r"))
-    mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), covered, result.coverage)
+    mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), np.load(stack_path, mmap_mode="r"), result.coverage)
     moves = [transform for _, transform in registered]
     advice = drizzle.advise(fwhm, moves, shape, result.weights)
     dropped_on = None
@@ -1016,7 +1029,8 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
             if not pixfrac:
                 pixfrac = drizzle.choose_pixfrac(scale, moves, shape, result.weights)[0]
             if settings.mask_trails:
-                rejected |= np.load(flags_path, mmap_mode="r") & combine.TRAIL_BIT > 0
+                for kept_out, flagged_as in zip(rejected, np.load(flags_path, mmap_mode="r")):  # a frame at a time
+                    kept_out |= flagged_as & combine.TRAIL_BIT > 0
             hot = np.load(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy")
 
             def own_pixels():

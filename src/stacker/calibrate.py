@@ -14,21 +14,24 @@
 
 """Master calibration frames and the calibration of one light."""
 
+from contextlib import contextmanager
+from pathlib import Path
+
 import numpy as np
 
-from . import frames
+from . import frames, memory
 
 _MAD_TO_SIGMA = 1.4826
 CLIP_SIGMA = 4.0
 HOT_SIGMA = 5.0
 TEMPERATURE_TOLERANCE = 2.0  # C between the darks and a light or the bias frames
-_STRIP_ROWS = 256
 
 
-def clipped_mean(stack: np.ndarray, *, scales=None, offset=None, sigma=CLIP_SIGMA, rows_per_strip=_STRIP_ROWS):
+def clipped_mean(stack: np.ndarray, *, scales=None, offset=None, sigma=CLIP_SIGMA, rows_per_strip=None):
     """The mean over frames of ``stack`` (N, H, W) without the values more than ``sigma`` robust standard deviations
     from the pixel's median. Each frame may first have ``offset`` subtracted and be multiplied by its ``scales``.
     Works in row strips, so ``stack`` may stay in its stored integer form."""
+    rows_per_strip = rows_per_strip or memory.strip_rows(len(stack), stack.shape[2], copies=4)
     out = np.empty(stack.shape[1:], np.float32)
     unit = 1.0 / frames.FULL_SCALE if np.issubdtype(stack.dtype, np.integer) else 1.0
     for y in range(0, stack.shape[1], rows_per_strip):
@@ -44,27 +47,43 @@ def clipped_mean(stack: np.ndarray, *, scales=None, offset=None, sigma=CLIP_SIGM
     return out
 
 
-def load_stack(paths) -> np.ndarray:
-    """The raw frames at ``paths`` as one ``uint16`` array (N, H, W)."""
+def load_stack(paths, path=None) -> np.ndarray:
+    """The raw frames at ``paths`` as one ``uint16`` array (N, H, W), held in the file ``path`` when one is given."""
     first = frames.read_raw(paths[0])
-    stack = np.empty((len(paths), *first.shape), np.uint16)
+    shape = (len(paths), *first.shape)
+    stack = np.empty(shape, np.uint16) if path is None else np.lib.format.open_memmap(path, "w+", np.uint16, shape)
     stack[0] = first
-    for i, path in enumerate(paths[1:], 1):
-        stack[i] = frames.read_raw(path)
+    for i, frame in enumerate(paths[1:], 1):
+        stack[i] = frames.read_raw(frame)
     return stack
 
 
-def master(paths) -> np.ndarray:
+@contextmanager
+def _stacked(paths, scratch):
+    """The frames as one array, mapped from a file in the folder ``scratch`` when given, so that the system may drop its
+    pages rather than hold them all."""
+    if scratch is None:
+        yield load_stack(paths)
+        return
+    file = Path(scratch) / "raw_stack.npy"
+    try:
+        yield load_stack(paths, file)
+    finally:
+        file.unlink(missing_ok=True)
+
+
+def master(paths, scratch=None) -> np.ndarray:
     """A master bias or dark: the clipped mean of the frames."""
-    return clipped_mean(load_stack(paths))
+    with _stacked(paths, scratch) as stack:
+        return clipped_mean(stack)
 
 
-def master_flat(paths, bias: np.ndarray) -> np.ndarray:
+def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
     """The flat of one filter: bias subtracted, each frame scaled to the common median, combined, mean 1."""
-    stack = load_stack(paths)
     offset = float(np.median(bias[::8, ::8]))
-    medians = np.array([np.median(f[::4, ::4]) / frames.FULL_SCALE - offset for f in stack])
-    flat = clipped_mean(stack, offset=bias, scales=np.median(medians) / medians)
+    with _stacked(paths, scratch) as stack:
+        medians = np.array([np.median(f[::4, ::4]) / frames.FULL_SCALE - offset for f in stack])
+        flat = clipped_mean(stack, offset=bias, scales=np.median(medians) / medians)
     return flat / np.float32(flat.mean(dtype=np.float64))
 
 

@@ -78,8 +78,9 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   figures here are measurements, with no pass or fail attached.
 - **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
   trails that are in fact gone. A "fail" means: look there.
-- Memory and temporary disk grow with the frame size and count: for 50 lights of 26 megapixels, expect about 7 GB of
-  memory and 10 GB of temporary disk. `--dry-run` states both.
+- Memory and temporary disk grow with the frame size: for 26 megapixel frames, expect about 5 GB of memory, which
+  grows little with more frames, and about 14 GB of temporary disk for four filters of 50 lights. `--dry-run` states
+  both.
 
 ## Install
 

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.ndimage import binary_dilation, gaussian_filter
 
+from . import memory
 from .stars import mesh_cells, mesh_expand
 
 REJECT_SIGMA = 4.0
@@ -26,7 +27,6 @@ SIGNAL_TERM = 0.5
 PROTECT_PEAK_SIGMA = 50.0
 PROTECT_RADIUS_FWHM = 2.0
 SHARPNESS = 0.0
-_STRIP_ROWS = 256
 SATURATED_BIT, REPAIRED_BIT, TRAIL_BIT, NO_DATA_BIT = 1, 2, 4, 8  # of the pixel mask
 METHODS = ("noise-model", "winsorized", "none")  # the first is the default
 _WINSOR_SIGMA = 1.5        # Huber's clamp in winsorized sigma clipping
@@ -66,7 +66,7 @@ def protection_mask(found, shape, peak_sigma: float = PROTECT_PEAK_SIGMA,
 
 
 def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray, rejection: str = METHODS[0],
-            reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int = _STRIP_ROWS, sky=None,
+            reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int | None = None, sky=None,
             widths=None, sharpness: float = SHARPNESS, rejected_out=None, spare=None):
     """The weighted mean of ``scales[i] * stack[i] + offsets[i]`` over the pixels that survive rejection.
 
@@ -93,6 +93,7 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     For the rejection test only, each frame's sky is first levelled to the frames' median on a coarse mesh; ``sky`` is
     that pair of meshes from :func:`sky_meshes`, measured from ``stack`` when not given."""
     n, height, width = stack.shape
+    rows_per_strip = rows_per_strip or memory.strip_rows(n, width, copies=11 if rejection == "winsorized" else 7)
     scales = np.asarray(scales, np.float32)
     offsets = np.asarray(offsets, np.float32)
     sky_sigma = np.asarray(sigmas, np.float32) * scales
@@ -228,9 +229,10 @@ class _Meshes:
         return np.stack([mesh_expand(cells, self.shape, rows) for cells in self.cells]).astype(np.float32, copy=False)
 
 
-def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):
+def sky_meshes(stack, scales, offsets, rows_per_strip: int | None = None):
     """Each scaled frame's sky on a coarse mesh, and the median of those: ``values - (mesh - median)`` is a frame
     levelled to the others."""
+    rows_per_strip = rows_per_strip or memory.strip_rows(len(stack), stack.shape[2])
     meshes = _Meshes([mesh_cells(scales[i] * stack[i] + offsets[i]) for i in range(len(stack))], stack.shape[1:])
     reference = np.empty(stack.shape[1:], np.float32)
     for y in range(0, stack.shape[1], rows_per_strip):
@@ -238,8 +240,9 @@ def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):
     return meshes, reference
 
 
-def levelled_median(stack, scales, offsets, meshes, reference, rows_per_strip: int = _STRIP_ROWS) -> np.ndarray:
+def levelled_median(stack, scales, offsets, meshes, reference, rows_per_strip: int | None = None) -> np.ndarray:
     """The per-pixel median of the levelled frames."""
+    rows_per_strip = rows_per_strip or memory.strip_rows(len(stack), stack.shape[2])
     out = np.empty(stack.shape[1:], np.float32)
     scales, offsets = np.asarray(scales, np.float32), np.asarray(offsets, np.float32)
     for y in range(0, stack.shape[1], rows_per_strip):
@@ -249,14 +252,15 @@ def levelled_median(stack, scales, offsets, meshes, reference, rows_per_strip: i
     return out
 
 
-def pixel_mask(flags: np.ndarray, covered: np.ndarray, coverage: np.ndarray,
-               rows_per_strip: int = _STRIP_ROWS) -> np.ndarray:
-    """The master's flags from the frames' (``flags`` and ``covered`` are (N, H, W), registered): saturated in any frame
-    that covers the pixel, repaired in more than half of those, on a masked trail in any frame, and no data where
-    ``coverage`` is zero."""
+def pixel_mask(flags: np.ndarray, stack: np.ndarray, coverage: np.ndarray,
+               rows_per_strip: int | None = None) -> np.ndarray:
+    """The master's flags from the frames' (``flags`` and ``stack`` are (N, H, W), registered, ``stack`` NaN where a
+    frame does not cover): saturated in any frame that covers the pixel, repaired in more than half of those, on a
+    masked trail in any frame, and no data where ``coverage`` is zero."""
     out = np.zeros(coverage.shape, np.uint8)
+    rows_per_strip = rows_per_strip or memory.strip_rows(len(flags), coverage.shape[1])
     for y in range(0, coverage.shape[0], rows_per_strip):
-        strip, here = flags[:, y:y + rows_per_strip], covered[:, y:y + rows_per_strip]
+        strip, here = flags[:, y:y + rows_per_strip], np.isfinite(stack[:, y:y + rows_per_strip])
         saturated = (here & (strip & SATURATED_BIT > 0)).any(axis=0)
         repaired = 2 * (here & (strip & REPAIRED_BIT > 0)).sum(axis=0) > here.sum(axis=0)
         out[y:y + rows_per_strip] = (saturated * SATURATED_BIT | repaired * REPAIRED_BIT

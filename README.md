@@ -1,5 +1,7 @@
 # psf-stack: an agent-first calibration and stacking tool
 
+> **Work in progress.** This is not released yet. Commands, settings, output formats and results may still change.
+
 `psf-stack` turns one target's raw frames into linear, calibrated masters, one per filter, from the command line. The
 design goal is to be **filter agnostic**: broadband, narrowband or any other filter. It is meant to be a tool that an AI agent can run
 unattended as well as a person can: efficient to call, cheap to read, and safe to retry.

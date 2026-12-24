@@ -56,6 +56,11 @@ def sky_level(image: np.ndarray) -> tuple[float, float]:
 
 def mesh_background(image: np.ndarray, size: int = 256) -> np.ndarray:
     """The median of each ``size`` px cell, interpolated back to the image; NaN pixels are ignored."""
+    return mesh_expand(mesh_cells(image, size), image.shape)
+
+
+def mesh_cells(image: np.ndarray, size: int = 256) -> np.ndarray:
+    """The coarse cells behind :func:`mesh_background`."""
     ny, nx = max(round(image.shape[0] / size), 1), max(round(image.shape[1] / size), 1)
     ye = np.linspace(0, image.shape[0], ny + 1).astype(int)
     xe = np.linspace(0, image.shape[1], nx + 1).astype(int)
@@ -69,15 +74,21 @@ def mesh_background(image: np.ndarray, size: int = 256) -> np.ndarray:
     cells[~np.isfinite(cells)] = np.nanmedian(cells)
     if min(ny, nx) >= 3:  # a lone bright cell (a galaxy) must not stand out; the end cells keep their own value
         cells[1:-1, 1:-1] = ndimage.median_filter(cells, 3)[1:-1, 1:-1]
-    return _spread(_spread(cells, image.shape[1], 1), image.shape[0], 0)
+    return cells
 
 
-def _spread(cells: np.ndarray, n: int, axis: int) -> np.ndarray:
-    """Linear interpolation of cell-centre values to ``n`` pixels along ``axis``, extrapolated past the end cells."""
+def mesh_expand(cells: np.ndarray, shape, rows: slice = slice(None)) -> np.ndarray:
+    """``cells`` interpolated to the ``rows`` of an image of ``shape``."""
+    return _spread(_spread(cells, shape[1], 1), shape[0], 0, rows)
+
+
+def _spread(cells: np.ndarray, n: int, axis: int, part: slice = slice(None)) -> np.ndarray:
+    """Linear interpolation of cell-centre values to ``n`` pixels (or their ``part``) along ``axis``, extrapolated past
+    the end cells."""
     m = cells.shape[axis]
     if m == 1:
-        return np.repeat(cells, n, axis=axis)
-    position = (np.arange(n, dtype=np.float32) + 0.5) * m / n - 0.5
+        return np.repeat(cells, len(range(n)[part]), axis=axis)
+    position = (np.arange(n, dtype=np.float32)[part] + 0.5) * m / n - 0.5
     j = np.clip(np.floor(position).astype(int), 0, m - 2)
     f = (position - j).astype(np.float32).reshape((-1, 1) if axis == 0 else (1, -1))
     return np.take(cells, j, axis) * (1 - f) + np.take(cells, j + 1, axis) * f

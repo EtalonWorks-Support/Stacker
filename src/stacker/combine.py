@@ -19,7 +19,7 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.ndimage import binary_dilation, gaussian_filter
 
-from .stars import mesh_background
+from .stars import mesh_cells, mesh_expand
 
 REJECT_SIGMA = 4.0
 SIGNAL_TERM = 0.5
@@ -100,7 +100,7 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     if sharpness and widths is not None:
         widths = np.asarray(widths, np.float64)
         weight *= (widths / widths.min()) ** (-2 * sharpness)
-    weight = (weight / weight.sum()).astype(np.float32)
+    weight = weight / weight.sum()  # in double precision: the sums below are the master's pixels
 
     meshes, reference = sky or sky_meshes(stack, scales, offsets, rows_per_strip)
     sky = float(np.median(reference[::4, ::4]))
@@ -116,7 +116,7 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
         y1 = min(y0 + rows_per_strip, height)
         lo, hi = max(y0 - 1, 0), min(y1 + 1, height)  # one row of halo for the growth of rejected pixels
         values = scales[:, None, None] * stack[:, lo:hi] + offsets[:, None, None]
-        levelled = values - (meshes[:, lo:hi].astype(np.float32) - reference[lo:hi])
+        levelled = values - (meshes[:, lo:hi] - reference[lo:hi])
         covered = np.isfinite(values)
         if rejection == "noise-model":
             median = _median(levelled, covered)
@@ -145,19 +145,23 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
             rejected_out[:, y0:y1] = covered & ~keep
         n_covered += covered.sum(axis=(1, 2))
         n_rejected += (covered & ~keep).sum(axis=(1, 2))
-        w = weight[:, None, None] * keep
-        total = w.sum(axis=0)
         count = keep.sum(axis=0)
         coverage[y0:y1] = count
+        # in double precision, a frame at a time so that no second copy of the whole strip is held
+        total, squares, summed, level = (np.zeros(count.shape) for _ in range(4))
+        for w, part, value, lev in zip(weight, keep, values[:, inner], levelled[:, inner]):
+            total += w * part
+            squares += w ** 2 * part
+            summed += w * np.where(part, value, 0).astype(np.float64)
+            level += w * np.where(part, lev, 0).astype(np.float64)
         with np.errstate(invalid="ignore", divide="ignore"):
-            image[y0:y1] = (w * np.where(keep, values[:, inner], 0)).sum(axis=0) / total
-            lev = np.where(keep, levelled[:, inner], 0)
-            mean = (w * lev).sum(axis=0) / total
-            spread = (w * (lev - mean) ** 2).sum(axis=0) / total
-            effective = total ** 2 / (w ** 2).sum(axis=0)
-            variance[y0:y1] = np.where(count >= 2, spread / (effective - 1), np.nan)
+            image[y0:y1] = summed / total
+            mean, spread = level / total, np.zeros(count.shape)
+            for w, part, lev in zip(weight, keep, levelled[:, inner]):
+                spread += w * np.where(part, lev - mean, 0) ** 2
+            variance[y0:y1] = np.where(count >= 2, spread / total / (total ** 2 / squares - 1), np.nan)
     n_effective = float(1.0 / np.sum(weight.astype(np.float64) ** 2))
-    return Stack(image, variance, coverage, weight, n_rejected / np.maximum(n_covered, 1), n_effective)
+    return Stack(image, variance, coverage, weight.astype(np.float32), n_rejected / np.maximum(n_covered, 1), n_effective)
 
 
 class _Seeing:
@@ -183,7 +187,7 @@ class _Seeing:
         for y0 in range(0, height, rows_per_strip):
             part = slice(y0, min(y0 + rows_per_strip, height))
             values = scales[:, None, None] * stack[:, part] + offsets[:, None, None]
-            values -= meshes[:, part].astype(np.float32) - reference[part]
+            values -= meshes[:, part] - reference[part]
             self.median[part] = _median(values, np.isfinite(values))
 
     def allow(self, high, over, lo: int, hi: int) -> None:
@@ -213,15 +217,24 @@ def _blur(image: np.ndarray, size: float) -> np.ndarray:
         return total / weight
 
 
+class _Meshes:
+    """Each frame's sky, held as its coarse cells: ``meshes[:, rows]`` interpolates them to those rows."""
+
+    def __init__(self, cells: list, shape):
+        self.cells, self.shape = cells, shape
+
+    def __getitem__(self, index) -> np.ndarray:
+        _, rows = index
+        return np.stack([mesh_expand(cells, self.shape, rows) for cells in self.cells]).astype(np.float32, copy=False)
+
+
 def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):
     """Each scaled frame's sky on a coarse mesh, and the median of those: ``values - (mesh - median)`` is a frame
     levelled to the others."""
-    meshes = np.empty(stack.shape, np.float16)
-    for i in range(len(stack)):
-        meshes[i] = mesh_background(scales[i] * stack[i] + offsets[i])
+    meshes = _Meshes([mesh_cells(scales[i] * stack[i] + offsets[i]) for i in range(len(stack))], stack.shape[1:])
     reference = np.empty(stack.shape[1:], np.float32)
     for y in range(0, stack.shape[1], rows_per_strip):
-        reference[y:y + rows_per_strip] = np.median(meshes[:, y:y + rows_per_strip].astype(np.float32), axis=0)
+        reference[y:y + rows_per_strip] = np.median(meshes[:, y:y + rows_per_strip], axis=0)
     return meshes, reference
 
 
@@ -231,7 +244,7 @@ def levelled_median(stack, scales, offsets, meshes, reference, rows_per_strip: i
     scales, offsets = np.asarray(scales, np.float32), np.asarray(offsets, np.float32)
     for y in range(0, stack.shape[1], rows_per_strip):
         values = scales[:, None, None] * stack[:, y:y + rows_per_strip] + offsets[:, None, None]
-        values -= meshes[:, y:y + rows_per_strip].astype(np.float32) - reference[y:y + rows_per_strip]
+        values -= meshes[:, y:y + rows_per_strip] - reference[y:y + rows_per_strip]
         out[y:y + rows_per_strip] = _median(values, np.isfinite(values))
     return out
 

@@ -40,7 +40,7 @@ def clipped_mean(stack: np.ndarray, *, scales=None, offset=None, sigma=CLIP_SIGM
         median = np.median(strip, axis=0)
         limit = sigma * _MAD_TO_SIGMA * np.median(np.abs(strip - median), axis=0)
         keep = np.abs(strip - median) <= limit
-        out[y:y + rows_per_strip] = np.where(keep, strip, 0).sum(axis=0) / keep.sum(axis=0)
+        out[y:y + rows_per_strip] = np.where(keep, strip, 0).sum(axis=0, dtype=np.float64) / keep.sum(axis=0)
     return out
 
 

@@ -67,9 +67,9 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
   | Pass mark | Result |
   | :-- | :-- |
-  | No solution outside the limit above, in any test | **failed**: 49 on the ordinary frames, 3 where the header errors are small |
+  | No solution outside the limit above, in any test | **failed**: 49 on the ordinary frames, 43 on the frames with wrong header values (3 of them where the errors are small) |
   | Every real frame with 20 or more catalogue stars solves | passed, after the solver's acceptance limits were loosened once on seeing those frames |
-  | At least 99% of simulated frames with 20 or more stars in common solve | **failed**: 93.0% |
+  | At least 99% of simulated frames with 20 or more stars in common solve | **failed**: 93.2% |
   | At least 99% solve where the header errors are small (pointing within a tenth of the frame, scale 2%, angle 5°) | **failed**: 94.5% (52 of 55) |
 
   With the 0.2 pixel noise the test design assumed, the three passed; real frames are noisier than that. The other

@@ -156,12 +156,28 @@ raises the noise along the trail.
 
 A trail must be a few times the frame's noise and about 200 px long to be found. A fainter one is left to rejection.
 
-## Agent-first design (planned)
+## For agents
+
+```bash
+psf-stack ... --dry-run --json   # the checks a run makes, what it would write, the temporary disk it needs
+psf-stack ... --json             # one JSON object on standard output; progress on standard error
+```
+
+With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean
+rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, and then the astrometry
+(with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames,
+outputs and `temporary_disk_bytes` instead. A failure is `{"status": "error", "code": ..., "message": ...}`, where the
+code is `inputs`, `astrometry`, `settings`, `header`, `io` or
+`internal` (anything else, such as a damaged file or running out of memory; the traceback is on standard error); the exit status is 2, and a bad command line prints usage
+rather than JSON. A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
+whether frames will register or the field will plate-solve.
+
+## Agent-first design
 
 The aim is that an agent can use the tool from its help text and its output alone, spending few tokens and no retries on
 guesswork.
 
-| Principle | What it would mean |
+| Principle | What it means |
 | :-- | :-- |
 | Machine-readable results | a structured (JSON) summary of a run on standard output, not only in a report file |
 | Quiet by default | short progress lines; detail on request, so an agent's context is not filled with logs |
@@ -171,7 +187,8 @@ guesswork.
 | Self-describing | the settings, their ranges and the output layout available as data |
 | Checkable quality | per-master measures in the summary, so an agent can judge a result without opening images |
 
-None of these is built yet. Which to build, and in what form, will be set out in a design plan.
+The first is built (above), and the fourth except for the memory estimate (a dry run names the first thing missing);
+each master's noise and trail counts are a start on the last. The rest are not built.
 
 ## Acknowledgement
 

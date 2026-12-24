@@ -36,6 +36,7 @@ from .settings import Settings
 _PROBES = 3  # frames per filter examined to choose the reference filter
 _MIN_FRAMES = 3
 _WORKERS = 4
+_LIGHT_NUMBERS = ("RA", "DEC", "SCALE", "ANGLE", "EGAIN", "EXPOSURE")   # headers every light must carry
 _MATCH_PX = 2.0
 _SCALE_STARS = 200
 _MASK_KEYS = ((combine.SATURATED_BIT, "MASKSAT", "bit: saturated in a frame"),
@@ -59,6 +60,10 @@ class _Frame:
 def _safe(name: str) -> str:
     """``name`` as part of a file name."""
     return re.sub(r"[^A-Za-z0-9.+-]+", "_", name)
+
+
+def report_path(out, obj: str) -> Path:
+    return Path(out) / f"{_safe(obj)}_report.json"
 
 
 def master_name(obj: str, filter_name: str, kind: str = "") -> str:
@@ -285,21 +290,71 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
                    excluded or [], checked, not_checked)
 
 
-def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
-    """Stack every filter of ``obj`` into ``out`` and return the report."""
+@dataclass
+class _Prepared:
+    out: Path
+    found: _Inputs
+    report_file: Path
+    targets: list          # every output but the report
+    table: object          # the star table, or None for a sorted sky table, read once the pointing is known
+
+
+def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings) -> _Prepared:
+    """Every check that needs no pixels. Writes nothing."""
     out = Path(out)
+    nearest = next(p for p in (out, *out.absolute().parents) if p.exists())
+    if not nearest.is_dir() or not os.access(nearest, os.W_OK | os.X_OK):
+        raise OSError(f"cannot write in {out}: {nearest} is not a folder that can be written to")
     found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance)
-    by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
+    by_filter = found.lights
+    for frame in (f for members in by_filter.values() for f in members):
+        for key in _LIGHT_NUMBERS:
+            try:
+                float(frame.header[key])
+            except ValueError:
+                raise StackError(f"{frame.path}: {key} is not a number: {frame.header[key]!r}") from None
+        frame.header["DATE-OBS"]
     if settings.reference_filter is not None and settings.reference_filter not in by_filter:
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")
-    report_path = out / f"{_safe(obj)}_report.json"
+    report_file = report_path(out, obj)
     targets = [out / master_name(obj, name, kind) for name in by_filter for kind in ("", "_variance", "_coverage", "_mask")]
-    existing = [p for p in (*targets, report_path) if p.exists()]
+    existing = [p for p in (*targets, report_file) if p.exists()]
     if existing:
         raise StackError(f"{existing[0]} exists; nothing is overwritten")
     # a bad catalogue fails here, before any work; a sorted sky table is read later, around the frame that is solved
     table = None if astrometry.is_sorted_table(catalogue) else astrometry.read_table(catalogue)
+    if table is not None:
+        astrometry.check_columns(table)
+    return _Prepared(out, found, report_file, targets, table)
+
+
+def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
+    """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings)
+    found = prepared.found
+    exposures = {name: float(members[0].header["EXPOSURE"]) for name, members in found.lights.items()}
+    header = next(iter(found.lights.values()))[0].header
+    frame_bytes = int(header["NAXIS1"]) * int(header["NAXIS2"]) * 4
+    counts = [len(members) for members in found.lights.values()]
+    return {"object": obj,
+            "filters": {name: {"lights": len(members), "exposure_s": exposures[name], "flats": len(found.flats[name]),
+                               "darks": len(found.darks[exposures[name]])}
+                        for name, members in found.lights.items()},
+            "bias": len(found.bias),
+            "excluded": found.excluded,
+            "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
+            "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
+            # every calibrated light, and the registered frames of the filter with the most
+            "temporary_disk_bytes": (sum(counts) + max(counts)) * frame_bytes}
+
+
+def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
+    """Stack every filter of ``obj`` into ``out`` and return the report."""
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings)
+    out, found, table = prepared.out, prepared.found, prepared.table
+    report_file, targets = prepared.report_file, prepared.targets
+    by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
     out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
@@ -379,7 +434,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     for bit, key, meaning in _MASK_KEYS:
                         kind_header[key] = (bit, meaning)
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
-            report["filters"][name] = {"frames": [
+            report["filters"][name] = {"master": str(out / master_name(obj, name)),
+                "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), "rejected_fraction": float(r), "trails": found_here}
                 for (frame, _), w, r, found_here in zip(registered, result.weights, result.rejected, trail_records)],
                 "trail_check": trail_checks,
@@ -392,8 +448,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                       f"{'masked' if settings.mask_trails else 'not masked'}; "
                       f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
-        (temporary / report_path.name).write_text(json.dumps(report, indent=2) + "\n")
-        for target in (*targets, report_path):
+        (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
+        for target in (*targets, report_file):
             os.replace(temporary / target.name, target)
     return report
 

@@ -108,17 +108,20 @@ def _numbers(table, name: str) -> np.ndarray:
         raise AstrometryError(f"catalogue column {name} holds a value that is not a number: {error}") from error
 
 
-def _positions(table, date_obs: str):
-    """RA and Dec (degrees) at the observation date, brightest first, from a table with one of ``_LAYOUTS``."""
+def check_columns(table) -> tuple:
+    """The names and epoch of the columns to read, from the first of ``_LAYOUTS`` that ``table`` has."""
     for *names, epoch in _LAYOUTS:
         # VizieR's "f.mag" may come through as "f_mag"
         names = [n if n is None or n in table.colnames else n.replace(".", "_") for n in names]
         if all(n is None or n in table.colnames for n in names):
-            break
-    else:
-        raise AstrometryError("the catalogue needs the columns of 2MASS (ra, dec, j_m or RAJ2000, DEJ2000, Jmag), "
+            return *names, epoch
+    raise AstrometryError("the catalogue needs the columns of 2MASS (ra, dec, j_m or RAJ2000, DEJ2000, Jmag), "
                               "UCAC4 (RAJ2000, DEJ2000, pmRA, pmDE, f.mag) or Gaia DR3")
-    ra_name, dec_name, pmra_name, pmdec_name, magnitude = names
+
+
+def _positions(table, date_obs: str):
+    """RA and Dec (degrees) at the observation date, brightest first, from a table with one of ``_LAYOUTS``."""
+    ra_name, dec_name, pmra_name, pmdec_name, magnitude, epoch = check_columns(table)
     order = np.argsort(_numbers(table, magnitude), kind="stable")     # a missing magnitude (NaN) sorts last
     years = Time(date_obs, format="isot", scale="utc").jyear - epoch
     ra, dec, pmra, pmdec = (np.zeros(len(order)) if name is None

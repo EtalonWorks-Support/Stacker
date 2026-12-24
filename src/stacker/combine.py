@@ -17,7 +17,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, maximum_filter
 
 from .stars import mesh_background
 
@@ -75,13 +75,15 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
 
     - ``noise-model``: a pixel is rejected when it is more than ``reject_sigma`` from the per-pixel median, with
       ``sigma**2 = sky + shot + (signal_term * signal)**2``. Nothing is rejected where ``protect`` is set, and a
-      rejected high pixel takes its neighbours with it.
+      rejected high pixel takes its neighbours with it. With ``widths``, a change of seeing is allowed for on top: a
+      frame sharper than the median may stand higher by what its narrower stars gain at the peak, and a broader one
+      higher by what its wider wings reach beside them.
     - ``winsorized``: winsorized sigma clipping, the spread of each pixel taken from its own frames; ``signal_term``
       and ``protect`` take no part.
     - ``none``: every covering frame is kept.
 
     Frames are weighted by the inverse of their sky noise squared. ``sharpness`` from 0 to 1 also weighs each by
-    ``widths`` (each frame's star width, in any one unit) to the power ``-2 * sharpness``; at 1 that is the usual
+    ``widths`` (each frame's star FWHM in pixels) to the power ``-2 * sharpness``; at 1 that is the usual
     ``1 / (noise * width)**2``.
 
     ``spare``, a boolean (N, H, W) array, marks what rejection leaves in.
@@ -100,6 +102,17 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
         weight *= (widths / widths.min()) ** (-2 * sharpness)
     weight = (weight / weight.sum()).astype(np.float32)
 
+    halo, reach = 1, 0  # rows beyond the strip that its rejection looks at
+    peaked, winged = np.zeros(n, np.float32), np.zeros(n, np.float32)
+    if widths is not None:
+        widths = np.asarray(widths, np.float64)
+        gained = (np.median(widths) / widths) ** 2  # the peak of a frame's star, in peaks of the median frame's
+        peaked = np.maximum(gained - 1, 0).astype(np.float32)
+        winged = np.where(gained < 1, np.minimum(gained, 1 - gained), 0).astype(np.float32)
+        if winged.any():
+            reach = int(np.ceil(widths.max()))
+            halo = reach + 1
+
     meshes, reference = sky or sky_meshes(stack, scales, offsets, rows_per_strip)
     sky = float(np.median(reference[::4, ::4]))
 
@@ -109,7 +122,7 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     n_rejected, n_covered = np.zeros(n, np.int64), np.zeros(n, np.int64)
     for y0 in range(0, height, rows_per_strip):
         y1 = min(y0 + rows_per_strip, height)
-        lo, hi = max(y0 - 1, 0), min(y1 + 1, height)  # one row of halo for the growth of rejected pixels
+        lo, hi = max(y0 - halo, 0), min(y1 + halo, height)  # for the growth of rejected pixels and the wings
         values = scales[:, None, None] * stack[:, lo:hi] + offsets[:, None, None]
         levelled = values - (meshes[:, lo:hi].astype(np.float32) - reference[lo:hi])
         covered = np.isfinite(values)
@@ -118,7 +131,11 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
             signal = np.maximum(median - sky, 0.0)
             limit_common = scales[:, None, None] * signal / gain + (signal_term * signal) ** 2
             deviation = levelled - median
-            out = np.abs(deviation) > reject_sigma * np.sqrt(sky_sigma[:, None, None] ** 2 + limit_common)
+            limit = reject_sigma * np.sqrt(sky_sigma[:, None, None] ** 2 + limit_common)
+            seeing = peaked[:, None, None] * signal
+            if reach:
+                seeing = seeing + winged[:, None, None] * maximum_filter(signal, 2 * reach + 1)
+            out = (deviation > limit + seeing) | (deviation < -limit)
             allowed = ~protect[lo:hi]
             high = out & (deviation > 0) & allowed
             grown = binary_dilation(high, structure=np.ones((1, 3, 3), bool))

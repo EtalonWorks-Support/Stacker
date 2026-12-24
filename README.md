@@ -244,6 +244,9 @@ nothing to match. For each filter the report gives `star_size` (the factor, the 
 the factor, the width measured on the master, and the noise against factor 0), and `star_size_ratio`, the widest over
 the narrowest. On real frames of four filters this closed about a third of the gap.
 
+`noise-model` allows for seeing that changes from frame to frame: from each frame's measured star width, a sharper
+frame may stand higher at a star's peak and a broader one in a star's wings before it counts as an outlier.
+
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).

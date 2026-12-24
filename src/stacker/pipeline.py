@@ -979,7 +979,8 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                              sigmas=sigmas,
                              gain=gain, sky=sky, protect=protect, rejection=settings.rejection,
                              reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
-                             widths=relative, sharpness=settings.sharpness, spare=spare)
+                             widths=[number["fwhm_px"] for number in numbers],
+                             sharpness=settings.sharpness, spare=spare)
     if listed:
         for i, _, ys, xs in removed:  # out of the drizzle as well
             rejected[i][ys, xs] = True

@@ -129,6 +129,7 @@ def _open(path) -> _Image:
                 raise _Refused("inputs", f"{path} holds no two-dimensional image")
             integer = data.dtype.kind in "iu"
             data = np.array(data, np.float32)
+            data[~np.isfinite(data)] = np.nan
         unit = str(header.get("BUNIT", "")).strip()
         mask = _beside(path, "mask", data.shape) if unit == _MASTER else None
         variance = _beside(path, "variance", data.shape) if unit == _MASTER else None
@@ -144,7 +145,7 @@ def _open(path) -> _Image:
             marked = mask[0] & int(mask[1]["MASKSAT"]) > 0
         return _Image(data, header, wcs, "ADU/65535", 1.0, "stacked master (calibrated and registered)",
                       level=stars.SATURATED, marked=marked, variance=None if variance is None else variance[0])
-    if unit:
+    if unit == "frames" or "**2" in unit:  # a master's coverage or variance
         return _Image(data, header, wcs, unit, 1.0, "image in its header's units, not a picture of light", starry=False)
     if integer and str(header.get("IMAGETYP", "")).strip():
         return _Image(data / np.float32(frames.FULL_SCALE), header, wcs, "ADU", frames.FULL_SCALE,
@@ -232,8 +233,11 @@ def _sources(image: _Image, box: tuple) -> list:
             entry[name] = None if value is None or not np.isfinite(value) else float(value)
         return entry
 
-    out = [one(float(x) + left, float(y) + top, False, flux=flux * image.times, peak=peak * image.times, fwhm_px=fwhm,
-               eccentricity=ecc, angle_deg=angle)
+    def clipped(x, y):  # a star whose middle the master's mask marks
+        return image.marked is not None and bool(image.marked[int(round(y)), int(round(x))])
+
+    out = [one(float(x) + left, float(y) + top, clipped(x + left, y + top), flux=flux * image.times,
+               peak=peak * image.times, fwhm_px=fwhm, eccentricity=ecc, angle_deg=angle)
            for x, y, flux, peak, fwhm, ecc, angle in zip(found.x, found.y, found.flux, found.peak, found.fwhm,
                                                          found.ecc, found.angle) if inside(x + left, y + top)]
     return [one(float(x) + left, float(y) + top, True) for x, y in zip(found.saturated_x, found.saturated_y)

@@ -26,7 +26,7 @@ import astropy.units as u
 from scipy.spatial import cKDTree
 from scipy.stats import binom, f as f_distribution
 
-from . import patterns, register
+from . import catalogue, patterns, register
 
 # the catalogue tables read: RA, Dec, their proper motions (mas/yr, the RA one times cos Dec; None where the catalogue
 # has none) and a magnitude, with the epoch of the positions
@@ -69,8 +69,30 @@ class Solution:
     warning: str | None = None     # why the coordinates deserve a check, where they do
 
 
-def read_table(path) -> Table:
-    """The catalogue file at ``path``: any table Astropy reads, and IRSA's ``.tbl`` (IPAC) files."""
+def search_region(header, shape) -> tuple[float, float, float]:
+    """RA, Dec and radius (degrees) that hold every catalogue star ``solve`` may look at."""
+    return float(header["RA"]), float(header["DEC"]), 3 * _search_radius(header, shape)
+
+
+def _search_radius(header, shape) -> float:
+    reach = 0.5 * np.hypot(*shape) + _POINTING_REACH * shape[1]
+    return reach * float(header["SCALE"]) / 3600 * (1 + _SCALE_TOLERANCE)
+
+
+def is_sorted_table(path) -> bool:
+    """Whether ``path`` is a sorted sky table (``catalogue``), of which only a region is read."""
+    try:
+        return catalogue.band_of(path) is not None
+    except catalogue.LayoutError as error:
+        raise AstrometryError(str(error)) from error
+
+
+def read_table(path, near=None) -> Table:
+    """The catalogue file at ``path``: any table Astropy reads, and IRSA's ``.tbl`` (IPAC) files.
+
+    Of a sorted sky table (``catalogue``) only the stars in the region ``near``, ``(ra, dec, radius)``, are read."""
+    if near is not None and is_sorted_table(path):
+        return catalogue.read_cone(path, *near)
     return Table.read(path, format="ascii.ipac") if str(path).lower().endswith(".tbl") else Table.read(path)
 
 
@@ -127,7 +149,7 @@ def solve(found, table, header, shape, *, date_obs: str) -> Solution:
     guess = _guess(header, shape, 0.0, 1)          # north up: the plane the catalogue is laid out on, in pixels
     centre = SkyCoord(*guess.wcs.crval, unit="deg")
     reach = 0.5 * np.hypot(*shape) + _POINTING_REACH * width
-    radius = reach * float(header["SCALE"]) / 3600 * (1 + _SCALE_TOLERANCE)
+    radius = _search_radius(header, shape)
     separation = SkyCoord(ra * u.deg, dec * u.deg).separation(centre).deg
     near = np.flatnonzero(separation < radius)[:_CATALOGUE_MOST]           # brightest first
     if near.size < _MIN_SOLVED:

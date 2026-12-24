@@ -298,7 +298,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
     existing = [p for p in (*targets, report_path) if p.exists()]
     if existing:
         raise StackError(f"{existing[0]} exists; nothing is overwritten")
-    table = astrometry.read_table(catalogue)
+    # a bad catalogue fails here, before any work; a sorted sky table is read later, around the frame that is solved
+    table = None if astrometry.is_sorted_table(catalogue) else astrometry.read_table(catalogue)
     out.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
@@ -327,6 +328,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         print(f"reference filter {reference_filter or '(none)'}", flush=True)
         first = calibrated_frames(reference_filter)
         reference = _best(first)
+        if table is None:
+            table = astrometry.read_table(catalogue, near=astrometry.search_region(reference.raw.header, shape))
         solution = astrometry.solve(reference.stars, table, reference.raw.header, shape,
                                     date_obs=str(reference.raw.header["DATE-OBS"]))
         if solution.warning:

@@ -90,7 +90,9 @@ psf-stack --lights raw/light --object "My target" --flats raw/flat --darks raw/d
 The star table is any table Astropy reads. The one meant for use is the [2MASS Point Source
 Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` from IRSA, or `RAJ2000`, `DEJ2000`,
 `Jmag` as VizieR serves it); UCAC4 and Gaia DR3 columns are read too. Take a cone a little wider than the frame around
-the target.
+the target. An all-sky table too large to load can instead be kept in the sorted layout that
+[`catalogue.py`](src/stacker/catalogue.py) describes, and only the stars around the pointing are read from it; no such
+table is published yet.
 
 Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames

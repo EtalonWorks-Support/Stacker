@@ -35,6 +35,8 @@ _NUMBERS = {
     "min_weight": "leave out a frame whose weight is under this part of the best frame's in its filter",
     "max_fwhm": "leave out a frame whose stars are wider than this times its filter's median (0: no limit)",
     "max_eccentricity": "leave out a frame whose stars are longer than this eccentricity (0: no limit)",
+    "flag_sigma": "how many sigma above the noise a difference between frames must stand to be listed",
+    "min_trail_length": "arcsec from which a trail is a satellite's; a shorter one is listed and kept (0: every trail found is)",
 }
 _OTHERS = {
     "rejection": "rejection method",
@@ -42,8 +44,12 @@ _OTHERS = {
     "combine_flats": "one flat per filter from every night, not the nearest night's for each light",
     "drizzle": "also write a drizzled master: off, auto (as the report advises) or a scale from 1 to 3",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
+    "flag_outliers": "list what differs from the other frames and is not clearly a satellite, sensor fault or cosmic ray",
+    "keep_outliers": "keep a listed item in the stack (its id; give the flag again for more)",
+    "remove_outliers": "leave a listed item out of the stack (its id; give the flag again for more)",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
+_FLAGS = {"flag_outliers": "--no-flag-outliers", "keep_outliers": "--keep-outlier", "remove_outliers": "--remove-outlier"}
 # one exit status for each kind of failure, so a caller can act without reading the message
 _EXITS = {
     "ok": (0, "done, or a dry run that found nothing in the way"),
@@ -64,7 +70,7 @@ def _description(parser) -> dict:
     described = []
     for name in settings.NAMES:
         default = getattr(settings.Settings(), name)
-        entry = {"name": name, "flag": "--" + name.replace("_", "-"), "default": default,
+        entry = {"name": name, "flag": _FLAGS.get(name, "--" + name.replace("_", "-")), "default": default,
                  "help": {**_NUMBERS, **_OTHERS}[name]}
         if name in _NUMBERS:
             entry["type"] = "number"
@@ -72,7 +78,8 @@ def _description(parser) -> dict:
             if name in settings.AT_MOST:
                 entry["maximum"] = settings.AT_MOST[name]
         else:
-            entry["type"] = "boolean" if isinstance(default, bool) else "string"
+            entry["type"] = ("boolean" if isinstance(default, bool) else
+                             "array" if isinstance(default, tuple) else "string")
         if name == "rejection":
             entry["choices"] = list(combine.METHODS)
         described.append(entry)
@@ -89,6 +96,10 @@ def _description(parser) -> dict:
                            "holds": "with --drizzle: the master on a finer grid (auto: only where advised)"},
                           {"file": "{object}_{filter}_drizzle_weight.fits", "unit": None,
                            "holds": "with --drizzle: the weight of each of its pixels (auto: only where advised)"},
+                          {"file": "{object}_outliers.json", "unit": None,
+                           "holds": "unless --no-flag-outliers: every listed item, strongest first, with its id, place, "
+                                    "shape, brightness, line-up across frames and whether it is in the stack; counts of "
+                                    "what was set aside as satellite trail, sensor fault or cosmic ray"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
@@ -132,6 +143,10 @@ def main(argv=None) -> int:
                         help=f"{_OTHERS['combine_flats']} (default off)")
     tuning.add_argument("--drizzle", help=f"{_OTHERS['drizzle']} (default off)")
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
+    tuning.add_argument("--no-flag-outliers", dest="flag_outliers", action="store_false", default=None,
+                        help="do not list what differs between frames (listing is on by default)")
+    for name in ("keep_outliers", "remove_outliers"):
+        tuning.add_argument(_FLAGS[name], dest=name, action="append", metavar="ID", help=_OTHERS[name])
     tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():
         tuning.add_argument("--" + name.replace("_", "-"), type=float,
@@ -184,7 +199,11 @@ def _summary(report: dict, out) -> dict:
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
                          "drizzle_advice": found["drizzle_advice"],
                          **{key: found[key] for key in ("autocrop", "drizzle") if key in found}}
-    return {"status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
+    brief = ("id", "significance", "length_arcsec", "near_star", "in_stack", "lineup")
+    listed = report.get("outliers")
+    outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found")},
+                             "strongest": [{k: item[k] for k in brief} for item in listed["strongest"]]}} if listed else {}
+    return {**outliers, "status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],
             **({key: report[key] for key in ("autocrop", "calibration_cache") if key in report})}
 

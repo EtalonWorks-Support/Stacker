@@ -181,6 +181,11 @@ the report records the values used.
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
 | `drizzle` | `--drizzle` | off | `off`, `auto` or a scale from 1 to 3: also write a drizzled master |
 | `drizzle_pixfrac` | `--drizzle-pixfrac` | 0 | drop size as a part of an input pixel, up to 1; 0: chosen from the dither |
+| `flag_outliers` | `--no-flag-outliers` | true | list what differs between frames |
+| `flag_sigma` | `--flag-sigma` | 5 | sigma above the noise for an item to be listed |
+| `min_trail_length` | `--min-trail-length` | 90 | arcsec from which a trail is a satellite's; 0: every trail found is |
+| `keep_outliers` | `--keep-outlier` | none | ids of listed items that rejection leaves in |
+| `remove_outliers` | `--remove-outlier` | none | ids of listed items left out |
 | `min_weight` | `--min-weight` | 0.05 | leave out a frame weighing under this part of the best frame in its filter |
 | `max_fwhm` | `--max-fwhm` | 0 | leave out a frame with stars wider than this times its filter's median; 0: no limit |
 | `max_eccentricity` | `--max-eccentricity` | 0 | leave out a frame with stars longer than this eccentricity; 0: no limit |
@@ -244,7 +249,36 @@ Trails are a common problem, and the aim is to remove them completely, with no a
 With only a handful of frames the noise part of the check can fail although the trail is gone: leaving a frame out
 raises the noise along the trail.
 
-A trail must be a few times the frame's noise and about 200 px long to be found. A fainter one is left to rejection.
+A trail must be a few times the frame's noise, about 200 px long to be found by the trail search, and at least
+`min_trail_length` long to count as a satellite's. A fainter one is left to rejection.
+
+## Differences between frames, and small stacks
+
+A few frames are enough: a filter needs three. Where `min_weight` alone would leave fewer, the heaviest of the light
+frames stay, with a warning.
+
+A satellite trail is told from a moving object's by its length. A trail of at least `min_trail_length` (90 arcsec; the
+run prints it in pixels) is a satellite's. Everything else that stands above the other frames by `flag_sigma` and is not
+clearly a cosmic ray (too sharp to be starlight) or a hot pixel is listed in `{object}_outliers.json`, strongest first,
+for you or your agent to judge. The tool does not say what an item is. Each has:
+
+- an `id`, the frame, the mid-exposure time, its place on the master and on the frame, and RA and Dec;
+- size, length, elongation, angle, brightness, significance and likeness to a star;
+- the distance to the nearest star of the field, `near_star` (within three star widths: seeing changes show there too)
+  and whether it touches the edge of the data (its length is then only the part seen);
+- `lineup`: other frames' items that sit where one object at a steady rate would be, with the rate and direction (three
+  frames or more);
+- `in_stack`: `yes`, `no` or `partly`, whether its pixels are in the master.
+
+**Rejection takes most of a moving object out of the master.** A streak shorter than the limit, away from stars and
+edges, is left in. A round object that moves is rejected like any other pixel that disagrees: on real frames with added
+objects moving two star widths or more a frame, `noise-model` left about a quarter of what a plain average would keep. Measure
+movers on the single frames, or rerun with `--keep-outlier ID` (or `--rejection none`); `--remove-outlier ID` takes an
+item out. Both can be given more than once, or as `keep_outliers` and `remove_outliers` lists in the config file; write
+the rerun to a new folder.
+
+Objects fainter than the noise, or moving less than about a star width between frames, can be missed. There is no track
+and stack. `--no-flag-outliers` turns the list off.
 
 ## For agents
 

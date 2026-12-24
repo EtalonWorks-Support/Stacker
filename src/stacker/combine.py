@@ -67,7 +67,7 @@ def protection_mask(found, shape, peak_sigma: float = PROTECT_PEAK_SIGMA,
 
 def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray, rejection: str = METHODS[0],
             reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int = _STRIP_ROWS, sky=None,
-            widths=None, sharpness: float = SHARPNESS, rejected_out=None):
+            widths=None, sharpness: float = SHARPNESS, rejected_out=None, spare=None):
     """The weighted mean of ``scales[i] * stack[i] + offsets[i]`` over the pixels that survive rejection.
 
     ``stack`` is (N, H, W), NaN where a frame does not cover; it may be a memory map. ``sigmas`` are the frames' sky
@@ -83,6 +83,8 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     Frames are weighted by the inverse of their sky noise squared. ``sharpness`` from 0 to 1 also weighs each by
     ``widths`` (each frame's star width, in any one unit) to the power ``-2 * sharpness``; at 1 that is the usual
     ``1 / (noise * width)**2``.
+
+    ``spare``, a boolean (N, H, W) array, marks what rejection leaves in.
 
     ``rejected_out``, a boolean (N, H, W) array, is filled with what rejection took out of each frame.
 
@@ -126,6 +128,8 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
         else:
             keep = covered
 
+        if spare is not None:
+            keep = keep | (spare[:, lo:hi] & covered)
         inner = slice(y0 - lo, y0 - lo + (y1 - y0))
         keep, covered = keep[:, inner], covered[:, inner]
         if rejected_out is not None:

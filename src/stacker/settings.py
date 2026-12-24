@@ -45,12 +45,17 @@ class Settings:
     min_weight: float = 0.05     # of the best frame's weight in its filter
     max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
     max_eccentricity: float = 0.0  # 0: no limit
+    flag_outliers: bool = True   # list what differs from the other frames
+    flag_sigma: float = 5.0      # how far above the noise a detection stands to be listed
+    min_trail_length: float = 90.0  # arcsec from which a trail is a satellite's; 0: every trail found is
+    keep_outliers: tuple = ()    # identifiers of listed items that rejection leaves in the stack
+    remove_outliers: tuple = ()  # identifiers of listed items left out of the combine
 
 
 NAMES = tuple(f.name for f in fields(Settings))
 MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance", "sharpness",
                "min_weight", "max_fwhm", "max_eccentricity",
-               "drizzle_pixfrac")
+               "drizzle_pixfrac", "min_trail_length")
 AT_MOST = {"sharpness": 1, "min_weight": 1, "max_eccentricity": 1, "drizzle_pixfrac": 1}
 
 
@@ -59,7 +64,11 @@ def _checked(name: str, value):
         if value not in combine.METHODS:
             raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
         return value
-    if name in ("mask_trails", "autocrop", "combine_flats"):
+    if name in ("keep_outliers", "remove_outliers"):
+        if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")
+        return tuple(value)
+    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value
@@ -100,7 +109,10 @@ def load(config, flags: dict) -> Settings:
         if unknown:
             raise SettingsError(f"{config}: unknown setting {', '.join(unknown)}; the settings are {', '.join(NAMES)}")
     values = {**values, **{name: value for name, value in flags.items() if value is not None}}
-    return replace(Settings(), **{name: _checked(name, value) for name, value in values.items()})
+    out = replace(Settings(), **{name: _checked(name, value) for name, value in values.items()})
+    if not out.flag_outliers and (out.keep_outliers or out.remove_outliers):
+        raise SettingsError("keep_outliers and remove_outliers name listed items: they need flag_outliers")
+    return out
 
 
 def _shown(value) -> str:
@@ -108,6 +120,8 @@ def _shown(value) -> str:
         return "auto"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, tuple):
+        return ", ".join(value) or "none"
     return value if isinstance(value, str) else f"{value:g}"
 
 

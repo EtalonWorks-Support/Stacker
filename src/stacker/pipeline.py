@@ -22,15 +22,17 @@ import re
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
+from astropy.time import Time
+from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, outliers, register, stars, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -118,29 +120,45 @@ def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape, keep_
     os.remove(_saturated_path(calibrated))
 
 
-def _find_trails(job, stack_path: str, median_path: str, reference_path: str, sky: float):
-    """The trails of one registered frame: it, levelled to the others, against their median."""
+def _find_trails(job, stack_path: str, median_path: str, reference_path: str, sky: float, count_path: str,
+                 fwhm: float, flag_sigma: float):
+    """The trails of one registered frame, it levelled to the others against their median; and, with ``flag_sigma``,
+    what else stands above them."""
     index, scale, offset, sky_sigma, gain = job
     values = scale * np.load(stack_path, mmap_mode="r")[index] + offset
     values -= stars.mesh_background(values) - np.load(reference_path, mmap_mode="r")
     median = np.load(median_path, mmap_mode="r")
-    return trails.find(trails.residual(values, median, sky, sky_sigma, gain))
+    residual = trails.residual(values, median, sky, sky_sigma, gain)
+    found = trails.find(residual)
+    if not flag_sigma:
+        return found, []
+    residual = np.where(np.load(count_path, mmap_mode="r") >= _MIN_FRAMES, residual, np.nan)  # enough to compare with
+    return found, outliers.find(residual, values - median, fwhm, flag_sigma)
 
 
-def _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool) -> list:
-    """Each frame's trails; ``sigmas`` are the frames' sky noises and ``gain`` the electrons per unit, both unscaled."""
+def _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, fwhm, flag_sigma):
+    """Each frame's trails and detections; ``sigmas`` are the frames' sky noises and ``gain`` the electrons per unit, both unscaled."""
     stack = np.load(stack_path, mmap_mode="r")
     meshes, reference = combine.sky_meshes(stack, scales, offsets)
     median_path, reference_path = temporary / "median.npy", temporary / "sky.npy"
-    np.save(median_path, combine.levelled_median(stack, scales, offsets, meshes, reference))
+    median = combine.levelled_median(stack, scales, offsets, meshes, reference)
+    np.save(median_path, median)
+    # the field's own stars: what moves or flashes is not in the median
+    static = stars.detect(np.where(np.isfinite(median), median, 0)) if flag_sigma else None
+    del median
     np.save(reference_path, reference)
+    count_path = temporary / "count.npy"
+    np.save(count_path, sum(np.isfinite(frame).astype(np.uint16) for frame in stack))
     jobs = [(i, np.float32(scale), np.float32(offset), sigma * scale, gain / scale)
             for i, (scale, offset, sigma) in enumerate(zip(scales, offsets, sigmas))]
     found = list(pool.map(partial(_find_trails, stack_path=str(stack_path), median_path=str(median_path),
-                                  reference_path=str(reference_path), sky=float(np.median(reference[::4, ::4]))), jobs))
+                                  reference_path=str(reference_path), sky=float(np.median(reference[::4, ::4])),
+                                  count_path=str(count_path), fwhm=fwhm, flag_sigma=flag_sigma), jobs))
     median_path.unlink()
     reference_path.unlink()
-    return found, (meshes, reference)  # the sky as it was before any masking
+    count_path.unlink()
+    return ([t for t, _ in found], [d for _, d in found], static,
+            (meshes, reference))  # the sky as it was before any masking
 
 
 def _trail_record(trail, transform) -> dict:
@@ -385,6 +403,8 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     kinds = [kind for kind, _, _ in OUTPUTS] + (["_autocrop"] if settings.autocrop else [])
     kinds += ["_drizzle", "_drizzle_weight"] if settings.drizzle != "off" else []
     targets = [out / master_name(obj, name, kind) for name in by_filter for kind in kinds]
+    if settings.flag_outliers:
+        targets.append(outliers_path(out, obj))
     existing = [p for p in (*targets, report_file) if p.exists()]
     if existing:
         raise StackError(f"{existing[0]} exists; nothing is overwritten")
@@ -513,6 +533,14 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             report["calibration_cache"] = {"built": kept.built, "reused": kept.reused}
 
         keep_rectangle = np.ones(shape, bool)
+        flagged, set_aside, not_found = [], dict.fromkeys(outliers.CATEGORIES, 0), []
+        scale = float(reference.raw.header["SCALE"])
+        print(f"min_trail_length {settings.min_trail_length:g} arcsec = {settings.min_trail_length / scale:.0f} px",
+              flush=True)
+        for identifier in (*settings.keep_outliers, *settings.remove_outliers):
+            parts = outliers.named(identifier)
+            if parts is None or parts[0] not in by_filter:
+                not_found.append(identifier)
         # the reference filter first: its calibrated frames are on disk already
         for name in sorted(by_filter, key=lambda n: n != reference_filter):
             members = first if name == reference_filter else calibrated_frames(name)
@@ -527,7 +555,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
-             dropped, advice, finer) = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+             dropped, advice, finer, listed) = _stack_filter(
+                 registered, reference, name, temporary, shape, protect, pool, settings,
+                 {f.path: i for i, f in enumerate(by_filter[name])})
             excluded.extend(dropped)
             keep_rectangle &= half_covered
             header["OBJECT"] = obj
@@ -548,6 +578,18 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                                                               trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
+            if listed:
+                items = _outlier_items(name, listed, registered, solution.wcs)
+                flagged.extend(items)
+                not_found.extend(listed.not_found)
+                counts = {c: sum(d.category == c for found_on in listed.frames for d in found_on)
+                          for c in outliers.CATEGORIES}
+                set_aside = {c: set_aside[c] + counts[c] for c in set_aside}
+                report["filters"][name]["outliers"] = {"flagged": len(items),
+                                                       "near_star": sum(t["near_star"] for t in items),
+                                                       "set_aside": counts}
+                print(f"{name}: {len(items)} outliers flagged "
+                      f"({report['filters'][name]['outliers']['near_star']} near stars)", flush=True)
             if finer is not None:
                 scale, pixfrac, image, weight = finer
                 big = drizzle.scaled_header(header, scale)
@@ -569,6 +611,18 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 print(f"{name}: {len(trail_checks)} trail{'s' * (len(trail_checks) > 1)} found, "
                       f"{'masked' if settings.mask_trails else 'not masked'}; "
                       f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
+        if settings.flag_outliers:
+            flagged.sort(key=lambda t: -t["significance"])
+            for identifier in not_found:
+                print(f"psf-stack: warning: no listed item {identifier}", file=sys.stderr, flush=True)
+            listing = {"object": obj, "flag_sigma": settings.flag_sigma,
+                       "min_trail_length_arcsec": settings.min_trail_length,
+                       "min_trail_length_px": round(settings.min_trail_length / scale, 1),
+                       "total": len(flagged), "near_star": sum(t["near_star"] for t in flagged),
+                       "set_aside": set_aside, "not_found": not_found, "items": flagged}
+            (temporary / outliers_path(out, obj).name).write_text(json.dumps(listing, indent=1) + "\n")
+            report["outliers"] = {"file": str(outliers_path(out, obj)), "strongest": flagged[:5],
+                                  **{k: listing[k] for k in ("total", "near_star", "set_aside", "not_found")}}
         if settings.autocrop:
             try:
                 report["autocrop"] = _write_cropped(temporary, obj, by_filter, keep_rectangle)
@@ -583,6 +637,77 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 continue  # auto drizzle writes none where it advises against it
             os.replace(temporary / target.name, target)
     return report
+
+
+@dataclass
+class _Listed:
+    """One filter's detections, for the list of outliers."""
+    frames: list        # of each registered frame, its detections
+    groups: list        # those that line up
+    numbers: list       # of each registered frame, its place among the filter's lights
+    fwhm: float
+    in_stack: dict = field(default_factory=dict)
+    not_found: list = field(default_factory=list)
+
+    def chosen(self, name: str, settings) -> dict:
+        """The detections that ``keep_outliers`` and ``remove_outliers`` name, and the identifiers of this filter that
+        name none."""
+        out = {"keep": set(), "remove": set(), "not_found": []}
+        for what, identifiers in (("keep", settings.keep_outliers), ("remove", settings.remove_outliers)):
+            for identifier in identifiers:
+                parts = outliers.named(identifier)
+                if parts is None or parts[0] != name:
+                    continue
+                _, number, x, y = parts
+                near = [(np.hypot(d.x - x, d.y - y), i, d) for i, items in enumerate(self.frames)
+                        if self.numbers[i] == number for d in items if d.category is None]
+                best = min(near, key=lambda t: t[0], default=None)
+                if best and best[0] <= 3:
+                    out[what].add((best[1], best[2]))
+                else:
+                    out["not_found"].append(identifier)
+        return out
+
+
+def _outlier_items(name: str, listed: _Listed, registered, wcs) -> list:
+    """What the list says of each flagged detection of one filter."""
+    arcsec = float(np.mean(proj_plane_pixel_scales(wcs))) * 3600
+    lineups = {}
+    for number, members in enumerate(listed.groups, 1):
+        times = np.array([_minutes(registered[i][0].raw.header) for i, _ in members])
+        vx, vy = (np.polyfit(times, [getattr(d, axis) for _, d in members], 1)[0] for axis in ("x", "y"))
+        ends = wcs.pixel_to_world([members[0][1].x, members[0][1].x + vx], [members[0][1].y, members[0][1].y + vy])
+        group = {"group": f"{name}-{number}", "frames": len(members),
+                 "arcsec_per_min": round(float(np.hypot(vx, vy)) * arcsec, 3),
+                 "position_angle_deg": round(float(ends[0].position_angle(ends[1]).deg), 1)}
+        lineups.update({id(d): group for _, d in members})
+    items = []
+    for i, ((frame, transform), found) in enumerate(zip(registered, listed.frames)):
+        middle = Time(_minutes(frame.raw.header) * 60, format="unix").isot
+        for d in (d for d in found if d.category is None):
+            sky = wcs.pixel_to_world(d.x, d.y)
+            fx, fy = transform.apply(d.x, d.y)
+            line = lineups.get(id(d))
+            streak = outliers.short_trail(d, listed.fwhm)
+            reason = ("a short streak" if streak else "lines up across frames" if line else
+                      "near a bright star" if d.near_star else "differs from the other frames")
+            items.append({
+                "id": f"{name}-{listed.numbers[i]}-{round(d.x)}-{round(d.y)}", "filter": name,
+                "frame": str(frame.raw.path), "time_utc": middle,
+                "x": round(d.x, 1), "y": round(d.y, 1), "frame_x": round(float(fx), 1), "frame_y": round(float(fy), 1),
+                "ra_deg": round(float(sky.ra.deg), 6), "dec_deg": round(float(sky.dec.deg), 6), "pixels": int(d.ys.size),
+                "length_arcsec": round(d.length * arcsec, 1), "elongation": round(d.elongation, 2),
+                "angle_deg": round(d.angle, 1), "flux": round(d.flux, 6), "peak": round(d.peak, 6),
+                "significance": round(d.significance, 1),
+                "star_likeness": round(float(min(d.sharpness / 2, 2 / max(d.sharpness, 1e-6)) / max(d.elongation, 1)), 2),
+                "nearest_star_px": None if d.nearest_star is None else round(d.nearest_star, 1),
+                "near_star": d.near_star, "touches_edge": d.touches_edge, "lineup": line,
+                "in_stack": listed.in_stack[id(d)], "reason": reason})
+    return items
+
+
+def outliers_path(out, obj: str) -> Path:
+    return Path(out) / f"{_safe(obj)}_outliers.json"
 
 
 @dataclass
@@ -631,6 +756,18 @@ def _grade(registered, reference, limits: Settings | None = None) -> _Grades:
     return _Grades(anchor_frame, scales, numbers, reasons)
 
 
+def _spare_the_heaviest(measured: "_Grades", name: str) -> None:
+    """A stack needs ``_MIN_FRAMES`` frames: where the weight limit alone would leave fewer, the heaviest of the frames it
+    leaves out stay, with a warning."""
+    kept = sum(reason is None for reason in measured.reasons)
+    only_light = [i for i, reason in enumerate(measured.reasons)
+                  if reason and reason.startswith("weight ") and ";" not in reason]
+    for i in sorted(only_light, key=lambda i: -measured.numbers[i]["relative_snr"])[:max(_MIN_FRAMES - kept, 0)]:
+        measured.reasons[i] = None
+        print(f"psf-stack: warning: {name}: a frame below min_weight stays, or fewer than {_MIN_FRAMES} would be left",
+              file=sys.stderr, flush=True)
+
+
 def _half_covered(stack, rows_per_strip: int = 256) -> np.ndarray:
     """Where at least half of the registered frames have data."""
     count = np.zeros(stack.shape[1:], np.int32)
@@ -654,9 +791,15 @@ def _write_cropped(temporary: Path, obj: str, names, keep: np.ndarray) -> dict:
             "height": rows.stop - rows.start}
 
 
-def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings):
+def _minutes(header) -> float:
+    """The middle of a frame's exposure, in minutes."""
+    return (Time(str(header["DATE-OBS"])).unix + float(header["EXPOSURE"]) / 2) / 60
+
+
+def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings, order):
     """Normalise one filter's registered frames to its best frame, then reject and combine them."""
     measured = _grade(registered, reference, settings)
+    _spare_the_heaviest(measured, name)
     dropped = [{"file": str(frame.raw.path), "reason": reason, **numbers}
                for (frame, _), numbers, reason in zip(registered, measured.numbers, measured.reasons) if reason]
     if dropped:
@@ -685,7 +828,32 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
 
     egain = float(anchor_frame.raw.header["EGAIN"])
     sigmas, gain = [frame.stars.sigma for frame, _ in registered], egain * frames.FULL_SCALE
-    found, sky = _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool)
+    fwhm = float(np.median([n["fwhm_px"] for n in numbers]))
+    found, detections, static, sky = _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, fwhm,
+                                            settings.flag_sigma if settings.flag_outliers else 0)
+    min_length = settings.min_trail_length / float(anchor_frame.raw.header["SCALE"])
+    found = [[t for t in frame_trails if t.length >= min_length] for frame_trails in found]
+    listed, spare, spare_path = None, None, temporary / "spare.npy"
+    if settings.flag_outliers:
+        flags = np.load(flags_path, mmap_mode="r")
+        for i, ((frame, _), items) in enumerate(zip(registered, detections)):
+            outliers.classify(items, long_trails=found[i], repaired=flags[i] & combine.REPAIRED_BIT > 0, fwhm=fwhm,
+                              min_length=min_length, stars_x=static.x, stars_y=static.y, shape=shape)
+        del flags
+        groups = outliers.line_up(detections, [_minutes(f.raw.header) for f, _ in registered], fwhm)
+        listed = _Listed(detections, groups, [order[f.raw.path] for f, _ in registered], fwhm)
+        chosen = listed.chosen(name, settings)
+        spare = np.lib.format.open_memmap(spare_path, "w+", bool, (len(registered), *shape))
+        stack = np.load(stack_path, mmap_mode="r+")
+        for i, items in enumerate(detections):
+            for item in items:
+                if (i, item) in chosen["remove"]:
+                    stack[i][item.pixels(shape)] = np.nan
+                elif (i, item) in chosen["keep"] or outliers.short_trail(item, fwhm):
+                    spare[i][item.pixels(shape)] = True
+        stack.flush()
+        del stack
+        listed.not_found = chosen["not_found"]
     if settings.mask_trails:
         stack, flags = np.load(stack_path, mmap_mode="r+"), np.load(flags_path, mmap_mode="r+")
         for i, frame_trails in enumerate(found):
@@ -699,17 +867,28 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
 
     rejected_path = temporary / "rejected.npy"
     rejected = None
-    if settings.drizzle != "off":
+    if settings.drizzle != "off" or listed:
         rejected = np.lib.format.open_memmap(rejected_path, "w+", bool, (len(registered), *shape))
     result = combine.combine(np.load(stack_path, mmap_mode="r"), rejected_out=rejected, scales=scales, offsets=offsets,
                              sigmas=sigmas,
                              gain=gain, sky=sky, protect=protect, rejection=settings.rejection,
                              reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
-                             widths=relative, sharpness=settings.sharpness)
+                             widths=relative, sharpness=settings.sharpness, spare=spare)
+    if listed:
+        stack = np.load(stack_path, mmap_mode="r")
+        for i, items in enumerate(detections):
+            for item in items:
+                stays = np.isfinite(stack[i][item.ys, item.xs]) & ~rejected[i][item.ys, item.xs]
+                part = float(stays.mean())
+                listed.in_stack[id(item)] = "yes" if part >= 0.8 else "no" if part <= 0.2 else "partly"
+        del stack, spare
+        spare_path.unlink()
+        if settings.drizzle == "off":
+            del rejected
+            rejected_path.unlink()
     covered = np.isfinite(np.load(stack_path, mmap_mode="r"))
     mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), covered, result.coverage)
     moves = [transform for _, transform in registered]
-    fwhm = float(np.median([n["fwhm_px"] for n in numbers]))
     advice = drizzle.advise(fwhm, moves, shape, result.weights)
     dropped_on = None
     if settings.drizzle != "off":
@@ -750,4 +929,4 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    return result, mask, header, records, checks, numbers, half_covered, registered, dropped, advice, dropped_on
+    return result, mask, header, records, checks, numbers, half_covered, registered, dropped, advice, dropped_on, listed

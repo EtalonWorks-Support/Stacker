@@ -31,6 +31,7 @@ from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
 
 from . import frames, register, stars, stopping
+from .names import COMMAND, REGION
 
 SIZE, SIZE_MIN, SIZE_MAX = 64, 16, 1024
 _PICTURE_PX = 512       # a region smaller than this is enlarged to it, by whole pixels
@@ -308,7 +309,7 @@ def _from_report(args) -> tuple:
         report = json.loads(path.read_text())
         filters = report["filters"]
     except (OSError, ValueError, KeyError) as error:
-        raise _Refused("inputs", f"{path} is not a psf-stack report: {error}") from error
+        raise _Refused("inputs", f"{path} is not a {COMMAND} report: {error}") from error
     item, name = None, args.filter
     if args.item:
         listed = path.parent / Path(report.get("outliers", {}).get("file", "")).name
@@ -343,7 +344,7 @@ def _compare(master: _Image, box: tuple, frame_list: list, root: Path) -> tuple[
         arcsec = float(np.mean(np.abs(master.wcs.proj_plane_pixel_scales()[0].to_value("arcsec"))))
     for entry in frame_list:
         if "transform" not in entry:
-            raise _Refused("inputs", "the report holds no frame transforms; it was written by an older psf-stack")
+            raise _Refused("inputs", f"the report holds no frame transforms; it was written by an older {COMMAND}")
         where = Path(entry["file"])  # a relative path is as the run was given it: tried beside the report too
         where = next((p for p in (where, root / where, root.parent / where) if p.is_file()), None)
         if where is None:
@@ -383,7 +384,7 @@ def extract(args) -> dict:
         path = Path(args.image)
         for option in ("item", "compare", "filter"):
             if getattr(args, option):
-                raise _Refused("settings", f"--{option} needs --report, the report of a psf-stack run")
+                raise _Refused("settings", f"--{option} needs --report, the report of a {COMMAND} run")
     if not SIZE_MIN <= args.size <= SIZE_MAX:
         raise _Refused("settings", f"--size must be {SIZE_MIN} to {SIZE_MAX} pixels, not {args.size}")
     if sum(value is not None for value in (args.pixel, args.radec, args.item)) != 1:
@@ -450,9 +451,9 @@ def extract(args) -> dict:
 
 
 def _description() -> dict:
-    return {"command": "psf-stack-region",
+    return {"command": f"{REGION}",
             "purpose": "a piece of a frame or master as a PNG picture with statistics of the region and of the image",
-            "inputs": {"--image": "a FITS frame or master", "--report": "or a psf-stack report: the filter's master",
+            "inputs": {"--image": "a FITS frame or master", "--report": f"or a {COMMAND} report: the filter's master",
                        "--filter": "with --report, which filter",
                        "--pixel": "X Y, image pixels from 0", "--radec": "RA DEC in degrees (needs sky coordinates)",
                        "--item": "with --report, the id of a listed outlier",
@@ -490,11 +491,11 @@ def _summary(result: dict) -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="psf-stack-region", description=__doc__.split(": ", 1)[1].split("\n")[0])
+    parser = argparse.ArgumentParser(prog=f"{REGION}", description=__doc__.split(": ", 1)[1].split("\n")[0])
     parser.add_argument("--describe", action=_Describe, nargs=0, help="print the interface as JSON and stop")
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--image", help="a FITS frame or master")
-    source.add_argument("--report", help="the report of a psf-stack run")
+    source.add_argument("--report", help=f"the report of a {COMMAND} run")
     parser.add_argument("--filter", help="with --report: which filter's master")
     parser.add_argument("--pixel", nargs=2, type=float, metavar=("X", "Y"), help="the middle, in image pixels from 0")
     parser.add_argument("--radec", nargs=2, type=float, metavar=("RA", "DEC"), help="the middle, in degrees")
@@ -519,7 +520,7 @@ def main(argv=None) -> int:
 
 
 def _fail(args, code: str, message: str) -> int:
-    print(f"psf-stack-region: {message}", file=sys.stderr)
+    print(f"{REGION}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}))
     return _EXITS[code][0]

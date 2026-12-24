@@ -32,6 +32,7 @@ from pathlib import Path
 
 from . import stopping
 from .catalogue import BANDS, FORMAT
+from .names import COMMAND, FETCH, PRODUCT
 
 # the address and checksum of the published list of bands: the catalogue's own release, apart from Stacker's
 URL: str | None = "https://github.com/EtalonWorks-Support/Stacker/releases/download/star-catalog-v1/bands.json"
@@ -56,7 +57,7 @@ def _source(url, sha256) -> tuple[str, str]:
         url, sha256 = URL, SHA256
     if url is None:
         raise _Refused("no star table is published yet; give the address and checksum of one with --url and --sha256, "
-                       "or give psf-stack a table of the field instead")
+                       f"or give {COMMAND} a table of the field instead")
     if not url.lower().startswith(("http://", "https://")):
         raise _Refused(f"the address must begin with http:// or https://, not {url!r}")
     try:
@@ -84,7 +85,7 @@ def bands_for(latitude: float, min_altitude: float = MIN_ALTITUDE) -> list[str]:
 
 
 def _request(url: str):
-    return urllib.request.Request(url, headers={"User-Agent": "psf-stack"})
+    return urllib.request.Request(url, headers={"User-Agent": f"{COMMAND}"})
 
 
 def _read(url: str, limit: int) -> bytes:
@@ -108,8 +109,8 @@ def _listed(url: str, sha256: str) -> tuple[dict, dict]:
     try:
         listing = json.loads(data)
         if listing.get("format", FORMAT) != FORMAT:
-            raise OSError(f"the catalogue at {url} is of format {listing['format']}; this Stacker reads format "
-                          f"{FORMAT}: update Stacker; nothing was downloaded")
+            raise OSError(f"the catalogue at {url} is of format {listing['format']}; this {PRODUCT} reads format "
+                          f"{FORMAT}: update {PRODUCT}; nothing was downloaded")
         about = {}
         if "version" in listing:
             about["catalog"] = {"name": str(listing.get("catalog", "")), "version": str(listing["version"]),
@@ -221,10 +222,10 @@ def _get(args) -> dict:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="psf-stack-fetch", description=__doc__.split(": ", 1)[1].split("\n")[0],
+    parser = argparse.ArgumentParser(prog=f"{FETCH}", description=__doc__.split(": ", 1)[1].split("\n")[0],
                                      epilog="bands of declination: " + ", ".join(
                                          f"{name} {low} to {high}" for name, (low, high) in BANDS.items()))
-    parser.add_argument("--out", required=True, help="folder for the bands; give it to psf-stack --catalogue")
+    parser.add_argument("--out", required=True, help=f"folder for the bands; give it to {COMMAND} --catalogue")
     which = parser.add_mutually_exclusive_group(required=True)
     which.add_argument("--latitude", type=float, help="your latitude in degrees, south negative: the bands you can see")
     which.add_argument("--bands", nargs="+", choices=tuple(BANDS), help="these bands")
@@ -260,7 +261,7 @@ def main(argv=None) -> int:
 
 
 def _fail(args, code: str, message: str) -> int:
-    print(f"psf-stack-fetch: {message}", file=sys.stderr)
+    print(f"{FETCH}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}))
     return _STATUS[code]

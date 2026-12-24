@@ -31,6 +31,9 @@ import numpy as np
 from astropy.io import fits
 from astropy.table import Table, vstack
 
+from .names import FETCH, PRODUCT
+
+
 _ROW = np.dtype([("ra", ">i4"), ("dec", ">i4"), ("j_m", ">i2")])
 _COLUMNS = (("ra", "J", 1e-6), ("dec", "J", 1e-6), ("j_m", "I", 1e-3))     # name, FITS form and scale
 _DEGREE = 1_000_000          # microdegrees
@@ -52,8 +55,8 @@ def band_of(path) -> float | None:
         if "SKYBAND" not in header:
             return None
         if header.get("CATFMT", FORMAT) != FORMAT:
-            raise LayoutError(f"{path} is a star catalogue of format {header['CATFMT']}; this Stacker reads format "
-                              f"{FORMAT}: update Stacker, or get a catalogue of format {FORMAT}")
+            raise LayoutError(f"{path} is a star catalogue of format {header['CATFMT']}; this {PRODUCT} reads format "
+                              f"{FORMAT}: update {PRODUCT}, or get a catalogue of format {FORMAT}")
         found = tuple((header.get(f"TTYPE{n}"), header.get(f"TFORM{n}"), header.get(f"TSCAL{n}")) for n in (1, 2, 3))
         if header["NAXIS1"] != _ROW.itemsize or found != _COLUMNS:
             raise LayoutError(f"{path} says it is a sorted sky table but does not have that layout "
@@ -110,7 +113,7 @@ def check_cover(path, regions) -> None:
         short = f"the star table at {path} lacks" if held else f"{path} holds no star table bands: the field needs"
         raise LayoutError(f"{short} the band{'s' * (len(needed) > 1)} {stretches}; "
                           f"get {'them' if len(needed) > 1 else 'it'} with "
-                          f"psf-stack-fetch --out {shlex.quote(str(folder))} --bands {' '.join(needed)}"
+                          f"{FETCH} --out {shlex.quote(str(folder))} --bands {' '.join(needed)}"
                           + (", and give --catalogue the folder, not one file" if one_file else ""))
 
 

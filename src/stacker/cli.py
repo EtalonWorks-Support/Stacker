@@ -21,6 +21,7 @@ import sys
 import traceback
 
 from . import __version__, astrometry, combine, localnorm, pipeline, settings, stopping
+from .names import COMMAND, FETCH
 
 
 _NUMBERS = {
@@ -128,7 +129,7 @@ class _Describe(argparse.Action):
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="psf-stack", description=__doc__.split(": ", 1)[1])
+    parser = argparse.ArgumentParser(prog=f"{COMMAND}", description=__doc__.split(": ", 1)[1])
     parser.add_argument("--describe", action=_Describe, nargs=0,
                         help="print the inputs, settings, outputs and exit statuses as JSON and stop")
     parser.add_argument("--lights", nargs="+", required=True, help="folders or files of light frames")
@@ -136,7 +137,7 @@ def main(argv=None) -> int:
     parser.add_argument("--flats", nargs="+", required=True, help="folders or files of flat frames")
     parser.add_argument("--darks", required=True, help="folder of dark frames")
     parser.add_argument("--bias", required=True, help="folder of bias frames")
-    parser.add_argument("--catalogue", required=True, help="star table: a folder of all-sky bands (see psf-stack-fetch), or a table of the field with 2MASS (ra, dec, j_m), UCAC4 or Gaia DR3 columns")
+    parser.add_argument("--catalogue", required=True, help=f"star table: a folder of all-sky bands (see {FETCH}), or a table of the field with 2MASS (ra, dec, j_m), UCAC4 or Gaia DR3 columns")
     parser.add_argument("--out", required=True, help="folder for the masters and the report")
     parser.add_argument("--cache", help="folder that keeps the calibration masters, so a later run need not build them")
     parser.add_argument("--json", action="store_true",
@@ -198,7 +199,7 @@ def _code(error) -> str:
 
 
 def _fail(args, code: str, message: str) -> int:
-    print(f"psf-stack: {message}", file=sys.stderr)
+    print(f"{COMMAND}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}, allow_nan=False))
     return _EXITS[code][0]

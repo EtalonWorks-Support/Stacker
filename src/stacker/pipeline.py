@@ -33,6 +33,7 @@ from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
 from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
+from .names import COMMAND
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -403,7 +404,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
         _check_writable(folder)
     found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance, settings.nightly_flats)
     for name, warning in found.flat_warnings.items():
-        print(f"psf-stack: warning: {name}: {warning}", file=sys.stderr, flush=True)
+        print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
     for frame in (f for members in by_filter.values() for f in members):
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
@@ -537,7 +538,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         solution = astrometry.solve(reference.stars, table, reference.raw.header, shape,
                                     date_obs=str(reference.raw.header["DATE-OBS"]))
         if solution.warning:
-            print(f"psf-stack: warning: {solution.warning}", file=sys.stderr, flush=True)
+            print(f"{COMMAND}: warning: {solution.warning}", file=sys.stderr, flush=True)
         protect = combine.protection_mask(reference.stars, shape, settings.protect_peak_sigma,
                                           settings.protect_radius_fwhm)
 
@@ -674,7 +675,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 report["filters"][name]["drizzle"] = {"scale": finer_scale, "pixfrac": pixfrac,
                                                      "master": str(out / master_name(obj, name, "_drizzle"))}
                 if warning := drizzle.uneven(weight):
-                    print(f"psf-stack: warning: {name} drizzle: {warning}", file=sys.stderr, flush=True)
+                    print(f"{COMMAND}: warning: {name} drizzle: {warning}", file=sys.stderr, flush=True)
                     report["filters"][name]["drizzle"]["warning"] = warning
             print(f"{name}: {len(registered)} of {n_members} frames, "
                   f"{100 * float(result.rejected.mean()):.2f}% of pixels rejected", flush=True)
@@ -689,7 +690,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         if settings.flag_outliers:
             flagged.sort(key=lambda t: -t["significance"])
             for identifier in not_found:
-                print(f"psf-stack: warning: no listed item {identifier}", file=sys.stderr, flush=True)
+                print(f"{COMMAND}: warning: no listed item {identifier}", file=sys.stderr, flush=True)
             listing = {"object": obj, "flag_sigma": settings.flag_sigma,
                        "min_trail_length_arcsec": settings.min_trail_length,
                        "min_trail_length_px": round(settings.min_trail_length / scale, 1),
@@ -881,7 +882,7 @@ def _spare_the_heaviest(measured: "_Grades", name: str) -> None:
                   if reason and reason.startswith("weight ") and ";" not in reason]
     for i in sorted(only_light, key=lambda i: -measured.numbers[i]["relative_snr"])[:max(_MIN_FRAMES - kept, 0)]:
         measured.reasons[i] = None
-        print(f"psf-stack: warning: {name}: a frame below min_weight stays, or fewer than {_MIN_FRAMES} would be left",
+        print(f"{COMMAND}: warning: {name}: a frame below min_weight stays, or fewer than {_MIN_FRAMES} would be left",
               file=sys.stderr, flush=True)
 
 
@@ -1060,7 +1061,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
     header["EGAIN"] = egain
     header["NCOMBINE"] = (max(int(math.floor(result.n_effective + 1e-6)), 1), "effective number of frames")
     header["TOTALEXP"] = (header["EXPOSURE"] * len(registered), "[s] summed exposure of the frames combined")
-    header["SWCREATE"] = f"psf-stack {__version__}"
+    header["SWCREATE"] = f"{COMMAND} {__version__}"
     header["SHARPWT"] = (settings.sharpness, "sharpness factor of the frame weights")
     records = [[_trail_record(t, transform) for t in frame_trails]
                for (_, transform), frame_trails in zip(registered, found)]

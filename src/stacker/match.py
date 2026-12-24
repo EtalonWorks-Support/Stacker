@@ -30,6 +30,7 @@ from astropy.io import fits
 from scipy import signal
 
 from . import __version__, pipeline, psfmatch, stars, stopping
+from .names import COMMAND, MATCH
 
 _MIN_FILTERS = 2
 _MIN_STARS = 5          # fewer usable stars in any filter give no PSF
@@ -68,7 +69,7 @@ class MatchError(ValueError):
 
 
 def _say(message: str) -> None:
-    print(f"psf-stack-match: {message}", file=sys.stderr, flush=True)
+    print(f"{MATCH}: {message}", file=sys.stderr, flush=True)
 
 
 def _read(path: Path):
@@ -87,7 +88,7 @@ def _masters(report: Path, filters: list, target) -> tuple[str, dict]:
         content = json.loads(report.read_text())
         listed, obj = content["filters"], str(content["object"])
     except (OSError, ValueError, KeyError, TypeError) as error:
-        raise MatchError(f"{report} is not a psf-stack report: {error}") from error
+        raise MatchError(f"{report} is not a {COMMAND} report: {error}") from error
     unknown = [name for name in filters if name not in listed]
     if unknown:
         raise MatchError(f"the report has no filter {', '.join(unknown)}; it has {', '.join(listed)}", "settings")
@@ -371,8 +372,8 @@ def _header(header, target: str, grid: int, fwhm: float):
     out["PSFMTGT"] = (target, "filter whose PSF was matched")
     out["PSFMGRID"] = (grid, "kernels each way across the field")
     out["PSFMFWHM"] = (round(fwhm, 3), "[px] star width after matching")
-    out["PSFMVERS"] = (__version__, "psf-stack-match version")
-    out.add_comment("Blurred by psf-stack-match; neighbouring pixels' noise is correlated.")
+    out["PSFMVERS"] = (__version__, f"{MATCH} version")
+    out.add_comment(f"Blurred by {MATCH}; neighbouring pixels' noise is correlated.")
     out.add_comment("For pictures, not for measurement, science or PSF modelling.")
     return out
 
@@ -527,10 +528,10 @@ def _misses_parts(found: dict) -> list:
 
 
 def _description() -> dict:
-    return {"command": "psf-stack-match",
+    return {"command": f"{MATCH}",
             "purpose": "blur the chosen filters' masters to the softest one's point spread function, for colour combining",
             "warning": _WARNING,
-            "inputs": {"--report": "the report of a psf-stack run; the masters are taken from it or from beside it",
+            "inputs": {"--report": f"the report of a {COMMAND} run; the masters are taken from it or from beside it",
                        "--filters": "the filters to match, two or more; leave luminance out to keep it sharp",
                        "--out": "folder; nothing is overwritten",
                        "--target": "the filter to match to (default: the one with the widest stars)",
@@ -561,9 +562,9 @@ def _summary(result: dict) -> str:
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(prog="psf-stack-match", description=__doc__.split(": ", 1)[1].split("\n")[0])
+    parser = argparse.ArgumentParser(prog=f"{MATCH}", description=__doc__.split(": ", 1)[1].split("\n")[0])
     parser.add_argument("--describe", action=_Describe, nargs=0, help="print the interface as JSON and stop")
-    parser.add_argument("--report", required=True, help="the report of a psf-stack run")
+    parser.add_argument("--report", required=True, help=f"the report of a {COMMAND} run")
     parser.add_argument("--filters", required=True, nargs="+", metavar="NAME", help="the filters to match, two or more")
     parser.add_argument("--out", required=True, help="folder for the matched files; nothing is overwritten")
     parser.add_argument("--target", help="filter to match to (default: the widest stars)")

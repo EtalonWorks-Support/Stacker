@@ -1,0 +1,435 @@
+"""One target's run: calibration masters, then every filter registered to one reference frame."""
+
+import json
+import math
+import multiprocessing
+import os
+import re
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from dataclasses import asdict, dataclass
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+from scipy.ndimage import binary_dilation
+
+from . import __version__, astrometry, calibrate, combine, frames, register, stars, trails
+from .settings import Settings
+
+_PROBES = 3  # frames per filter examined to choose the reference filter
+_MIN_FRAMES = 3
+_WORKERS = 4
+_MATCH_PX = 2.0
+_SCALE_STARS = 200
+_MASK_KEYS = ((combine.SATURATED_BIT, "MASKSAT", "bit: saturated in a frame"),
+              (combine.REPAIRED_BIT, "MASKREP", "bit: repaired in most frames"),
+              (combine.TRAIL_BIT, "MASKTRL", "bit: satellite trail masked in a frame"),
+              (combine.NO_DATA_BIT, "MASKNONE", "bit: no frame left"))
+_CAMERA_KEYS = ("GAIN", "OFFSET", "XBINNING", "YBINNING", "READOUTM")
+
+
+class StackError(ValueError):
+    """The inputs cannot be stacked."""
+
+
+@dataclass
+class _Frame:
+    raw: frames.RawFrame
+    calibrated: Path
+    stars: stars.Stars
+
+
+def _safe(name: str) -> str:
+    """``name`` as part of a file name."""
+    return re.sub(r"[^A-Za-z0-9.+-]+", "_", name)
+
+
+def master_name(obj: str, filter_name: str, kind: str = "") -> str:
+    return f"{_safe(obj)}_{_safe(filter_name) or 'NoFilter'}{kind}.fits"
+
+
+def _saturated_path(calibrated) -> Path:
+    return Path(calibrated).with_suffix(".saturated.npy")
+
+
+def _calibrate_one(job, masters_dir: str):
+    """Calibrate one light into a temporary file and detect its stars."""
+    path, filter_name, calibrated, exposure = job
+    masters = Path(masters_dir)
+    dark = np.load(masters / f"dark_{exposure:g}.npy", mmap_mode="r")
+    hot = np.load(masters / f"hot_{exposure:g}.npy", mmap_mode="r")
+    flat = np.load(masters / f"flat_{_safe(filter_name)}.npy", mmap_mode="r")
+    raw = frames.read_raw(path)
+    np.save(_saturated_path(calibrated), binary_dilation(raw >= stars.SATURATED * frames.FULL_SCALE,
+                                                         structure=np.ones((3, 3), bool)))
+    image = calibrate.calibrate_light(frames.to_unit(raw), dark, flat)
+    image = calibrate.correct_hot_pixels(image, hot)
+    np.save(calibrated, image)
+    return stars.resolved(stars.detect(image))
+
+
+def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape):
+    index, calibrated, transform = job
+    stack = np.load(stack_path, mmap_mode="r+")
+    stack[index] = register.warp(np.load(calibrated), transform, shape)
+    stack.flush()
+    flags = (np.load(_saturated_path(calibrated)) * np.uint8(combine.SATURATED_BIT)
+             | np.load(hot_path) * np.uint8(combine.REPAIRED_BIT))
+    warped = np.load(flags_path, mmap_mode="r+")
+    warped[index] = register.warp_nearest(flags, transform, shape)
+    warped.flush()
+    os.remove(calibrated)
+    os.remove(_saturated_path(calibrated))
+
+
+def _find_trails(job, stack_path: str, median_path: str, reference_path: str, sky: float):
+    """The trails of one registered frame: it, levelled to the others, against their median."""
+    index, scale, offset, sky_sigma, gain = job
+    values = scale * np.load(stack_path, mmap_mode="r")[index] + offset
+    values -= stars.mesh_background(values) - np.load(reference_path, mmap_mode="r")
+    median = np.load(median_path, mmap_mode="r")
+    return trails.find(trails.residual(values, median, sky, sky_sigma, gain))
+
+
+def _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool) -> list:
+    """Each frame's trails; ``sigmas`` are the frames' sky noises and ``gain`` the electrons per unit, both unscaled."""
+    stack = np.load(stack_path, mmap_mode="r")
+    meshes, reference = combine.sky_meshes(stack, scales, offsets)
+    median_path, reference_path = temporary / "median.npy", temporary / "sky.npy"
+    np.save(median_path, combine.levelled_median(stack, scales, offsets, meshes, reference))
+    np.save(reference_path, reference)
+    jobs = [(i, np.float32(scale), np.float32(offset), sigma * scale, gain / scale)
+            for i, (scale, offset, sigma) in enumerate(zip(scales, offsets, sigmas))]
+    found = list(pool.map(partial(_find_trails, stack_path=str(stack_path), median_path=str(median_path),
+                                  reference_path=str(reference_path), sky=float(np.median(reference[::4, ::4]))), jobs))
+    median_path.unlink()
+    reference_path.unlink()
+    return found, (meshes, reference)  # the sky as it was before any masking
+
+
+def _trail_record(trail, transform) -> dict:
+    """A trail's ends in the master's pixels and in its raw frame's."""
+    x, y = transform.apply(np.array([trail.x1, trail.x2]), np.array([trail.y1, trail.y2]))
+    return {"x1": round(trail.x1, 1), "y1": round(trail.y1, 1), "x2": round(trail.x2, 1), "y2": round(trail.y2, 1),
+            "frame": {"x1": round(float(x[0]), 1), "y1": round(float(y[0]), 1),
+                      "x2": round(float(x[1]), 1), "y2": round(float(y[1]), 1)},
+            "length_px": round(trail.length, 1), "width_px": round(trail.width, 1), "peak_sigma": round(trail.peak, 2)}
+
+
+def _best(candidates: list[_Frame]) -> _Frame:
+    """The sharpest of the frames that show nearly as many stars as the richest."""
+    most = max(len(f.stars.x) for f in candidates)
+    rich = [f for f in candidates if len(f.stars.x) >= 0.8 * most]
+    return min(rich, key=lambda f: float(np.median(f.stars.fwhm)) if len(f.stars.x) else math.inf)
+
+
+def _richest(by_filter, temporary: Path, pool) -> str:
+    """The filter whose frames show the most stars, judged from a few frames spread over each."""
+    jobs, names = [], []
+    for k, (name, found) in enumerate(by_filter.items()):
+        for i in sorted({int(n) for n in np.linspace(0, len(found) - 1, _PROBES)}):
+            jobs.append((str(found[i].path), name, str(temporary / f"probe_{k}_{i}.npy"), float(found[i].header["EXPOSURE"])))
+            names.append(name)
+    best = {}
+    for job, name, detected in zip(jobs, names, pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)):
+        best[name] = max(best.get(name, 0), len(detected.x))
+        os.remove(job[2])
+        os.remove(_saturated_path(job[2]))
+    return max(best, key=best.get)
+
+
+def _angle_difference(reference, header) -> float:
+    return float(reference["ANGLE"]) - float(header["ANGLE"])
+
+
+def _register(frame: _Frame, reference: _Frame) -> register.Transform:
+    return register.match((reference.stars.x, reference.stars.y), (frame.stars.x, frame.stars.y),
+                          angle_hint=_angle_difference(reference.raw.header, frame.raw.header))
+
+
+def _flux_by_reference_star(frame: _Frame, transform, reference: _Frame) -> np.ndarray:
+    """The frame's flux of each reference star, NaN where the frame does not show it."""
+    x, y = transform.apply(reference.stars.x, reference.stars.y)
+    out = np.full(x.shape, np.nan)
+    if len(frame.stars.x):
+        index, distance = register._nearest(x, y, frame.stars.x, frame.stars.y)
+        out[distance < _MATCH_PX] = frame.stars.flux[index[distance < _MATCH_PX]]
+    return out
+
+
+def _scale(anchor: np.ndarray, flux: np.ndarray) -> float | None:
+    """The factor that brings ``flux`` to ``anchor``, both in reference-star order (brightest first, NaN where a frame
+    does not show a star): the median over the brightest stars both show, because a faint star's flux shifts with the
+    seeing. None with too few stars in common."""
+    ratio = anchor / flux
+    ratio = ratio[np.isfinite(ratio)][:_SCALE_STARS]
+    return float(np.median(ratio)) if ratio.size >= _MIN_FRAMES else None
+
+
+@dataclass
+class _Inputs:
+    lights: dict          # filter -> raw frames
+    flats: dict           # filter -> paths
+    darks: dict           # exposure -> paths
+    bias: list
+    excluded: list        # lights left out, with the reason
+    checked: list         # headers the calibration frames were matched to the lights on
+    not_checked: list     # headers no frame carries
+
+
+def _value(header, key):
+    """A header value in a comparable form: ``"125"`` and ``125`` are the same gain."""
+    value = header.get(key)
+    if value is None:
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return str(value).strip()
+
+
+def _check_camera(science, darks, bias):
+    """Refuse frames taken with different camera settings; return the headers checked and those no frame carries."""
+    checked, not_checked = [], []
+    for key in _CAMERA_KEYS:
+        groups = {name: {_value(f.header, key) for f in found}
+                  for name, found in (("lights", science), ("darks", darks), ("bias", bias))}
+        if set.union(*groups.values()) == {None}:
+            not_checked.append(key)
+            continue
+        if len(set.union(*groups.values())) != 1:
+            shown = "; ".join(f"{name} {sorted(map(str, values))}" for name, values in groups.items())
+            raise StackError(f"{key} differs: {shown}")
+        checked.append(key)
+    return checked, not_checked
+
+
+def _check_temperature(science, darks, bias, tolerance):
+    """The lights within ``tolerance`` degrees of the darks' median sensor temperature, and the rest with the reason.
+    None for ``excluded`` when the darks carry no temperature."""
+    dark_temps = [float(f.header["CCD-TEMP"]) for f in darks if "CCD-TEMP" in f.header]
+    if not dark_temps:
+        return science, None
+    reference = float(np.median(dark_temps))
+    bias_temps = [float(f.header["CCD-TEMP"]) for f in bias if "CCD-TEMP" in f.header]
+    for name, temps in (("darks", dark_temps), ("bias frames", [float(np.median(bias_temps))] if bias_temps else [])):
+        worst = max(temps, key=lambda t: abs(t - reference), default=reference)
+        if abs(worst - reference) > tolerance:
+            raise StackError(f"the {name} are not all at one temperature: {worst:.1f} C against {reference:.1f} C")
+    kept, excluded = [], []
+    for frame in science:
+        temperature = float(frame.header.get("CCD-TEMP", reference))
+        if abs(temperature - reference) <= tolerance:
+            kept.append(frame)
+        else:
+            excluded.append({"file": str(frame.path),
+                             "reason": f"sensor at {temperature:.1f} C, darks at {reference:.1f} C"})
+    if not kept:
+        raise StackError(f"no light is within {tolerance:g} C of the darks' temperature, {reference:.1f} C")
+    return kept, excluded
+
+
+def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
+    science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
+    if not science:
+        raise StackError(f"no lights of {obj!r}")
+    wanted = {float(f.header["EXPOSURE"]) for f in science}
+    dark_frames = [f for f in frames.scan(darks, imagetyp="DARK") if float(f.header["EXPOSURE"]) in wanted]
+    missing = sorted(wanted - {float(f.header["EXPOSURE"]) for f in dark_frames})
+    if missing:
+        raise StackError(f"no darks of {', '.join(f'{e:g} s' for e in missing)}")
+    bias_frames = frames.scan(bias, imagetyp="BIAS")
+    if not bias_frames:
+        raise StackError("no bias frames")
+    checked, not_checked = _check_camera(science, dark_frames, bias_frames)
+    all_filters = sorted({f.filter_name for f in science})
+    every_temperature = all("CCD-TEMP" in f.header for f in science)
+    science, excluded = _check_temperature(science, dark_frames, bias_frames, temperature_tolerance)
+    (checked if excluded is not None and every_temperature else not_checked).append("CCD-TEMP")
+    lost = [name for name in all_filters if not any(f.filter_name == name for f in science)]
+    if lost:
+        raise StackError(f"no {', '.join(lost)} light is within {temperature_tolerance:g} C of the darks' temperature")
+    by_filter = {name: [f for f in science if f.filter_name == name]
+                 for name in sorted({f.filter_name for f in science})}
+    for name, found in by_filter.items():
+        exposures = sorted({float(f.header["EXPOSURE"]) for f in found})
+        if len(exposures) != 1:
+            raise StackError(f"the {name} lights have several exposure times: {exposures}")
+    names = [master_name(obj, name) for name in by_filter]
+    if len(set(names)) != len(names):
+        raise StackError(f"two filter names give the same file name: {', '.join(by_filter)}")
+    flat_frames = frames.scan(flats, imagetyp="FLAT")
+    flats_by_filter = {name: [f.path for f in flat_frames if f.filter_name == name] for name in by_filter}
+    missing = [name for name, found in flats_by_filter.items() if not found]
+    if missing:
+        raise StackError(f"no flats for {', '.join(missing)}")
+    darks_by_exposure = {e: [f.path for f in dark_frames if float(f.header["EXPOSURE"]) == e] for e in sorted(wanted)}
+    return _Inputs(by_filter, flats_by_filter, darks_by_exposure, [f.path for f in bias_frames],
+                   excluded or [], checked, not_checked)
+
+
+def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings()) -> dict:
+    """Stack every filter of ``obj`` into ``out`` and return the report."""
+    out = Path(out)
+    found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance)
+    by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
+    if settings.reference_filter is not None and settings.reference_filter not in by_filter:
+        raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
+                         f"there are {', '.join(by_filter)}")
+    report_path = out / f"{_safe(obj)}_report.json"
+    targets = [out / master_name(obj, name, kind) for name in by_filter for kind in ("", "_variance", "_coverage", "_mask")]
+    existing = [p for p in (*targets, report_path) if p.exists()]
+    if existing:
+        raise StackError(f"{existing[0]} exists; nothing is overwritten")
+    table = astrometry.read_table(catalogue)
+    out.mkdir(parents=True, exist_ok=True)
+
+    with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
+            ProcessPoolExecutor(_WORKERS, mp_context=multiprocessing.get_context("forkserver")) as pool:  # never fork threads
+        temporary = Path(temporary)
+        bias_master = calibrate.master(bias_paths)
+        for exposure, paths in dark_paths.items():
+            dark = calibrate.master(paths)
+            np.save(temporary / f"dark_{exposure:g}.npy", dark)
+            np.save(temporary / f"hot_{exposure:g}.npy", calibrate.hot_pixels(dark, settings.hot_sigma))
+        for name, paths in flats_by_filter.items():
+            np.save(temporary / f"flat_{_safe(name)}.npy", calibrate.master_flat(paths, bias_master))
+        shape = dark.shape
+        del bias_master, dark
+
+        excluded = list(found.excluded)
+
+        def calibrated_frames(name):
+            jobs = [(str(f.path), name, str(temporary / f"{order[name]}_{i}.npy"), float(f.header["EXPOSURE"]))
+                    for i, f in enumerate(by_filter[name])]
+            detected = pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)
+            return [_Frame(raw, Path(job[2]), found) for raw, job, found in zip(by_filter[name], jobs, detected)]
+
+        order = {name: i for i, name in enumerate(by_filter)}  # filter names may not be safe in file names
+        reference_filter = settings.reference_filter or _richest(by_filter, temporary, pool)
+        print(f"reference filter {reference_filter or '(none)'}", flush=True)
+        first = calibrated_frames(reference_filter)
+        reference = _best(first)
+        solution = astrometry.solve(reference.stars, table, reference.raw.header, shape,
+                                    date_obs=str(reference.raw.header["DATE-OBS"]))
+        protect = combine.protection_mask(reference.stars, shape, settings.protect_peak_sigma,
+                                          settings.protect_radius_fwhm)
+
+        report = {
+            "object": obj,
+            "settings": asdict(settings),
+            "inputs": {"lights": {n: [str(f.path) for f in v] for n, v in by_filter.items()},
+                       "flats": [str(p) for v in flats_by_filter.values() for p in v],
+                       "darks": [str(p) for v in dark_paths.values() for p in v], "bias": [str(p) for p in bias_paths],
+                       "catalogue": str(catalogue)},
+            "reference_filter": reference_filter,
+            "reference_frame": str(reference.raw.path),
+            "astrometry": {"n_matched": solution.n_matched,
+                           "median_residual_arcsec": solution.median_residual_arcsec},
+            "excluded": excluded,
+            "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
+            "filters": {},
+        }
+
+        # the reference filter first: its calibrated frames are on disk already
+        for name in sorted(by_filter, key=lambda n: n != reference_filter):
+            members = first if name == reference_filter else calibrated_frames(name)
+            registered = []
+            for frame in members:
+                try:
+                    registered.append((frame, _register(frame, reference)))
+                except register.RegistrationError as error:
+                    excluded.append({"file": str(frame.raw.path), "reason": str(error)})
+                    frame.calibrated.unlink()
+                    _saturated_path(frame.calibrated).unlink()
+            if len(registered) < _MIN_FRAMES:
+                raise StackError(f"{name}: only {len(registered)} frames register")
+            result, mask, header, trail_records, trail_checks = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            header["OBJECT"] = obj
+            header.update(solution.wcs.to_header(relax=True))
+            for kind, data, unit in (("", result.image, "adu/65535"), ("_variance", result.variance, "(adu/65535)**2"),
+                                     ("_coverage", result.coverage, "frames"), ("_mask", mask, None)):
+                kind_header = header.copy()
+                if unit:
+                    kind_header["BUNIT"] = unit
+                else:
+                    for bit, key, meaning in _MASK_KEYS:
+                        kind_header[key] = (bit, meaning)
+                fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
+            report["filters"][name] = {"frames": [
+                {"file": str(frame.raw.path), "weight": float(w), "rejected_fraction": float(r), "trails": found_here}
+                for (frame, _), w, r, found_here in zip(registered, result.weights, result.rejected, trail_records)],
+                "trail_check": trail_checks,
+                "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
+            print(f"{name}: {len(registered)} of {len(members)} frames, "
+                  f"{100 * float(result.rejected.mean()):.2f}% of pixels rejected", flush=True)
+            if trail_checks:
+                passed = sum(c["passes"] is True for c in trail_checks)
+                print(f"{name}: {len(trail_checks)} trail{'s' * (len(trail_checks) > 1)} found, "
+                      f"{'masked' if settings.mask_trails else 'not masked'}; "
+                      f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
+        # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
+        (temporary / report_path.name).write_text(json.dumps(report, indent=2) + "\n")
+        for target in (*targets, report_path):
+            os.replace(temporary / target.name, target)
+    return report
+
+
+def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings):
+    """Normalise one filter's registered frames to its best frame, then reject and combine them."""
+    anchor_frame = _best([frame for frame, _ in registered])
+    fluxes = [_flux_by_reference_star(frame, transform, reference) for frame, transform in registered]
+    anchor = fluxes[next(i for i, (frame, _) in enumerate(registered) if frame is anchor_frame)]
+    scales, offsets = [], []
+    for (frame, _), flux in zip(registered, fluxes):
+        scale = _scale(anchor, flux)
+        if scale is None:
+            raise StackError(f"{frame.raw.path}: too few stars in common to scale its flux")
+        scales.append(scale)
+        offsets.append(anchor_frame.stars.sky - scale * frame.stars.sky)
+
+    stack_path = temporary / "stack.npy"
+    np.lib.format.open_memmap(stack_path, "w+", np.float32, (len(registered), *shape)).flush()
+    jobs = [(i, str(frame.calibrated), transform) for i, (frame, transform) in enumerate(registered)]
+    flags_path = temporary / "flags.npy"
+    np.lib.format.open_memmap(flags_path, "w+", np.uint8, (len(registered), *shape)).flush()
+    list(pool.map(partial(_warp_one, stack_path=str(stack_path), flags_path=str(flags_path),
+                          hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape), jobs))
+
+    egain = float(anchor_frame.raw.header["EGAIN"])
+    sigmas, gain = [frame.stars.sigma for frame, _ in registered], egain * frames.FULL_SCALE
+    found, sky = _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool)
+    if settings.mask_trails:
+        stack, flags = np.load(stack_path, mmap_mode="r+"), np.load(flags_path, mmap_mode="r+")
+        for i, frame_trails in enumerate(found):
+            for trail in frame_trails:
+                on = trails.band(shape, trail)
+                stack[i][on] = np.nan
+                flags[i][on] |= combine.TRAIL_BIT
+        stack.flush()
+        flags.flush()
+        del stack, flags
+
+    result = combine.combine(np.load(stack_path, mmap_mode="r"), scales=scales, offsets=offsets,
+                             sigmas=sigmas,
+                             gain=gain, sky=sky, protect=protect, rejection=settings.rejection,
+                             reject_sigma=settings.reject_sigma, signal_term=settings.signal_term)
+    covered = np.isfinite(np.load(stack_path, mmap_mode="r"))
+    mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), covered, result.coverage)
+    stack_path.unlink()
+    flags_path.unlink()
+    header = fits.Header()
+    header["FILTER"] = name
+    header["DATE-OBS"] = str(anchor_frame.raw.header["DATE-OBS"])
+    header["EXPOSURE"] = float(anchor_frame.raw.header["EXPOSURE"])
+    header["EGAIN"] = egain
+    header["NCOMBINE"] = (max(int(math.floor(result.n_effective + 1e-6)), 1), "effective number of frames")
+    header["TOTALEXP"] = (header["EXPOSURE"] * len(registered), "[s] summed exposure of the frames combined")
+    header["SWCREATE"] = f"psf-stack {__version__}"
+    records = [[_trail_record(t, transform) for t in frame_trails]
+               for (_, transform), frame_trails in zip(registered, found)]
+    checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
+              for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
+    return result, mask, header, records, checks

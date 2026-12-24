@@ -1,0 +1,216 @@
+"""Rejection and weighted combination of registered frames."""
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.ndimage import binary_dilation
+
+from .stars import mesh_background
+
+REJECT_SIGMA = 4.0
+SIGNAL_TERM = 0.5
+PROTECT_PEAK_SIGMA = 50.0
+PROTECT_RADIUS_FWHM = 2.0
+_STRIP_ROWS = 256
+SATURATED_BIT, REPAIRED_BIT, TRAIL_BIT, NO_DATA_BIT = 1, 2, 4, 8  # of the pixel mask
+METHODS = ("noise-model", "winsorized", "none")  # the first is the default
+_WINSOR_SIGMA = 1.5        # Huber's clamp in winsorized sigma clipping
+_WINSOR_CORRECTION = 1.134  # the clamped scatter of a normal sample is this much too small
+_WINSOR_TOLERANCE = 5e-4    # the estimate is repeated until the scatter changes by less than this fraction,
+_WINSOR_ITERATIONS = 50     # at most this often
+_WINSOR_ROUNDS = 5          # rejection passes: each re-estimates from what the last one kept
+
+
+@dataclass(frozen=True)
+class Stack:
+    image: np.ndarray      # float32; NaN where no frame covers
+    variance: np.ndarray   # float32; the variance of the image, NaN below two frames
+    coverage: np.ndarray   # uint16; frames that survived
+    weights: np.ndarray    # per frame, summing to 1
+    rejected: np.ndarray   # per frame, the fraction of its covered pixels that were rejected
+    n_effective: float
+
+
+def protection_mask(found, shape, peak_sigma: float = PROTECT_PEAK_SIGMA,
+                    radius_fwhm: float = PROTECT_RADIUS_FWHM) -> np.ndarray:
+    """Where nothing is rejected: within ``radius_fwhm`` median FWHM of each star of the reference frame whose peak
+    stands more than ``peak_sigma`` sky noises above the sky, and of each saturated star."""
+    mask = np.zeros(shape, bool)
+    bright = found.peak - found.sky > peak_sigma * found.sigma
+    x_all = np.concatenate([found.x[bright], found.saturated_x])
+    y_all = np.concatenate([found.y[bright], found.saturated_y])
+    if not x_all.size or not found.fwhm.size:
+        return mask
+    radius = radius_fwhm * float(np.median(found.fwhm))
+    half = int(np.ceil(radius))
+    for x, y in zip(x_all, y_all):
+        ys = np.arange(max(int(y) - half, 0), min(int(y) + half + 2, shape[0]))
+        xs = np.arange(max(int(x) - half, 0), min(int(x) + half + 2, shape[1]))
+        mask[np.ix_(ys, xs)] |= (ys[:, None] - y) ** 2 + (xs[None, :] - x) ** 2 <= radius ** 2
+    return mask
+
+
+def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray, rejection: str = METHODS[0],
+            reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int = _STRIP_ROWS, sky=None):
+    """The weighted mean of ``scales[i] * stack[i] + offsets[i]`` over the pixels that survive rejection.
+
+    ``stack`` is (N, H, W), NaN where a frame does not cover; it may be a memory map. ``sigmas`` are the frames' sky
+    noises before scaling and ``gain`` the electrons per unit of an unscaled frame. ``rejection`` picks the method:
+
+    - ``noise-model``: a pixel is rejected when it is more than ``reject_sigma`` from the per-pixel median, with
+      ``sigma**2 = sky + shot + (signal_term * signal)**2``. Nothing is rejected where ``protect`` is set, and a
+      rejected high pixel takes its neighbours with it.
+    - ``winsorized``: winsorized sigma clipping, the spread of each pixel taken from its own frames; ``signal_term``
+      and ``protect`` take no part.
+    - ``none``: every covering frame is kept.
+
+    For the rejection test only, each frame's sky is first levelled to the frames' median on a coarse mesh; ``sky`` is
+    that pair of meshes from :func:`sky_meshes`, measured from ``stack`` when not given."""
+    n, height, width = stack.shape
+    scales = np.asarray(scales, np.float32)
+    offsets = np.asarray(offsets, np.float32)
+    sky_sigma = np.asarray(sigmas, np.float32) * scales
+    weight = 1.0 / sky_sigma.astype(np.float64) ** 2
+    weight = (weight / weight.sum()).astype(np.float32)
+
+    meshes, reference = sky or sky_meshes(stack, scales, offsets, rows_per_strip)
+    sky = float(np.median(reference[::4, ::4]))
+
+    image = np.full((height, width), np.nan, np.float32)
+    variance = np.full((height, width), np.nan, np.float32)
+    coverage = np.zeros((height, width), np.uint16)
+    n_rejected, n_covered = np.zeros(n, np.int64), np.zeros(n, np.int64)
+    for y0 in range(0, height, rows_per_strip):
+        y1 = min(y0 + rows_per_strip, height)
+        lo, hi = max(y0 - 1, 0), min(y1 + 1, height)  # one row of halo for the growth of rejected pixels
+        values = scales[:, None, None] * stack[:, lo:hi] + offsets[:, None, None]
+        levelled = values - (meshes[:, lo:hi].astype(np.float32) - reference[lo:hi])
+        covered = np.isfinite(values)
+        if rejection == "noise-model":
+            median = _median(levelled, covered)
+            signal = np.maximum(median - sky, 0.0)
+            limit_common = scales[:, None, None] * signal / gain + (signal_term * signal) ** 2
+            deviation = levelled - median
+            out = np.abs(deviation) > reject_sigma * np.sqrt(sky_sigma[:, None, None] ** 2 + limit_common)
+            allowed = ~protect[lo:hi]
+            high = out & (deviation > 0) & allowed
+            grown = binary_dilation(high, structure=np.ones((1, 3, 3), bool))
+            keep = covered & ~((out | grown) & allowed)
+        elif rejection == "winsorized":
+            keep = covered & ~_winsorized_outliers(levelled, covered, reject_sigma)
+        else:
+            keep = covered
+
+        inner = slice(y0 - lo, y0 - lo + (y1 - y0))
+        keep, covered = keep[:, inner], covered[:, inner]
+        n_covered += covered.sum(axis=(1, 2))
+        n_rejected += (covered & ~keep).sum(axis=(1, 2))
+        w = weight[:, None, None] * keep
+        total = w.sum(axis=0)
+        count = keep.sum(axis=0)
+        coverage[y0:y1] = count
+        with np.errstate(invalid="ignore", divide="ignore"):
+            image[y0:y1] = (w * np.where(keep, values[:, inner], 0)).sum(axis=0) / total
+            lev = np.where(keep, levelled[:, inner], 0)
+            mean = (w * lev).sum(axis=0) / total
+            spread = (w * (lev - mean) ** 2).sum(axis=0) / total
+            effective = total ** 2 / (w ** 2).sum(axis=0)
+            variance[y0:y1] = np.where(count >= 2, spread / (effective - 1), np.nan)
+    n_effective = float(1.0 / np.sum(weight.astype(np.float64) ** 2))
+    return Stack(image, variance, coverage, weight, n_rejected / np.maximum(n_covered, 1), n_effective)
+
+
+def sky_meshes(stack, scales, offsets, rows_per_strip: int = _STRIP_ROWS):
+    """Each scaled frame's sky on a coarse mesh, and the median of those: ``values - (mesh - median)`` is a frame
+    levelled to the others."""
+    meshes = np.empty(stack.shape, np.float16)
+    for i in range(len(stack)):
+        meshes[i] = mesh_background(scales[i] * stack[i] + offsets[i])
+    reference = np.empty(stack.shape[1:], np.float32)
+    for y in range(0, stack.shape[1], rows_per_strip):
+        reference[y:y + rows_per_strip] = np.median(meshes[:, y:y + rows_per_strip].astype(np.float32), axis=0)
+    return meshes, reference
+
+
+def levelled_median(stack, scales, offsets, meshes, reference, rows_per_strip: int = _STRIP_ROWS) -> np.ndarray:
+    """The per-pixel median of the levelled frames."""
+    out = np.empty(stack.shape[1:], np.float32)
+    scales, offsets = np.asarray(scales, np.float32), np.asarray(offsets, np.float32)
+    for y in range(0, stack.shape[1], rows_per_strip):
+        values = scales[:, None, None] * stack[:, y:y + rows_per_strip] + offsets[:, None, None]
+        values -= meshes[:, y:y + rows_per_strip].astype(np.float32) - reference[y:y + rows_per_strip]
+        out[y:y + rows_per_strip] = _median(values, np.isfinite(values))
+    return out
+
+
+def pixel_mask(flags: np.ndarray, covered: np.ndarray, coverage: np.ndarray,
+               rows_per_strip: int = _STRIP_ROWS) -> np.ndarray:
+    """The master's flags from the frames' (``flags`` and ``covered`` are (N, H, W), registered): saturated in any frame
+    that covers the pixel, repaired in more than half of those, on a masked trail in any frame, and no data where
+    ``coverage`` is zero."""
+    out = np.zeros(coverage.shape, np.uint8)
+    for y in range(0, coverage.shape[0], rows_per_strip):
+        strip, here = flags[:, y:y + rows_per_strip], covered[:, y:y + rows_per_strip]
+        saturated = (here & (strip & SATURATED_BIT > 0)).any(axis=0)
+        repaired = 2 * (here & (strip & REPAIRED_BIT > 0)).sum(axis=0) > here.sum(axis=0)
+        out[y:y + rows_per_strip] = (saturated * SATURATED_BIT | repaired * REPAIRED_BIT
+                                     | (strip & TRAIL_BIT > 0).any(axis=0) * TRAIL_BIT
+                                     | (coverage[y:y + rows_per_strip] == 0) * NO_DATA_BIT)
+    return out
+
+
+def _winsorized_outliers(values: np.ndarray, covered: np.ndarray, sigma: float) -> np.ndarray:
+    """Where a value is more than ``sigma`` winsorized standard deviations from the pixel's median, repeated on what is
+    left until nothing more goes. A pixel with fewer than three values loses none."""
+    n = len(values)
+    flat = values.reshape(n, -1)
+    kept = covered.reshape(n, -1).copy()
+    active = np.arange(flat.shape[1])
+    for _ in range(_WINSOR_ROUNDS):
+        here = np.where(kept[:, active], flat[:, active], np.nan)
+        median, spread = _winsorized(here, kept[:, active])
+        out = (np.abs(here - median) > sigma * spread) & (kept[:, active].sum(axis=0) >= 3)
+        kept[:, active] &= ~out
+        active = active[out.any(axis=0)]  # only a pixel that lost a value can lose another
+        if not active.size:
+            break
+    return covered & ~kept.reshape(values.shape)
+
+
+def _winsorized(values: np.ndarray, covered: np.ndarray):
+    """The median and winsorized standard deviation of each column of ``values`` (N, pixels): the values are clamped to
+    the median plus or minus 1.5 of their scatter, again and again until the scatter stops changing."""
+    count = covered.sum(axis=0)
+    median = _median(values, covered)
+    spread = _spread(values, covered, count)
+    active = np.arange(values.shape[1])
+    clamped = values.copy()
+    for _ in range(_WINSOR_ITERATIONS):
+        some, mask = clamped[:, active], covered[:, active]
+        some = np.clip(some, median[active] - _WINSOR_SIGMA * spread[active],
+                       median[active] + _WINSOR_SIGMA * spread[active])
+        before = spread[active]
+        median[active] = _median(some, mask)
+        spread[active] = _WINSOR_CORRECTION * _spread(some, mask, count[active])
+        clamped[:, active] = some
+        active = active[np.abs(spread[active] - before) > _WINSOR_TOLERANCE * before]
+        if not active.size:
+            break
+    return median, spread
+
+
+def _spread(values: np.ndarray, covered: np.ndarray, count: np.ndarray) -> np.ndarray:
+    """The standard deviation over axis 0 of the covered values."""
+    kept = np.where(covered, values, 0.0)
+    mean = kept.sum(axis=0) / np.maximum(count, 1)
+    squares = np.where(covered, (kept - mean) ** 2, 0.0).sum(axis=0)
+    return np.sqrt(squares / np.maximum(count - 1, 1)).astype(np.float32)
+
+
+def _median(values: np.ndarray, covered: np.ndarray) -> np.ndarray:
+    """The per-pixel median over axis 0 of the finite values; NaN where there are none."""
+    ordered = np.sort(values, axis=0)  # NaN sorts last
+    count = covered.sum(axis=0)
+    low = np.take_along_axis(ordered, np.maximum((count - 1) // 2, 0)[None], 0)[0]
+    high = np.take_along_axis(ordered, (count // 2)[None], 0)[0] if values.shape[0] > 1 else low
+    return (low + high) / 2

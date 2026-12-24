@@ -1,0 +1,81 @@
+"""The tuning inputs of a run: the defaults, a JSON config file over them, command-line flags over that."""
+
+import json
+import math
+from dataclasses import dataclass, fields, replace
+from pathlib import Path
+
+from . import calibrate, combine
+
+
+class SettingsError(ValueError):
+    """A setting that cannot be used."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    rejection: str = combine.METHODS[0]
+    reject_sigma: float = combine.REJECT_SIGMA
+    signal_term: float = combine.SIGNAL_TERM
+    protect_peak_sigma: float = combine.PROTECT_PEAK_SIGMA
+    protect_radius_fwhm: float = combine.PROTECT_RADIUS_FWHM
+    hot_sigma: float = calibrate.HOT_SIGMA
+    temperature_tolerance: float = calibrate.TEMPERATURE_TOLERANCE
+    mask_trails: bool = False
+    reference_filter: str | None = None  # None: the filter that shows the most stars
+
+
+NAMES = tuple(f.name for f in fields(Settings))
+_MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance")
+
+
+def _checked(name: str, value):
+    if name == "rejection":
+        if value not in combine.METHODS:
+            raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
+        return value
+    if name == "mask_trails":
+        if not isinstance(value, bool):
+            raise SettingsError(f"mask_trails must be true or false, not {value!r}")
+        return value
+    if name == "reference_filter":
+        if value is not None and not isinstance(value, str):
+            raise SettingsError(f"reference_filter must be a filter name, not {value!r}")
+        return value
+    number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    if not number or value < 0 or (value == 0 and name not in _MAY_BE_ZERO):
+        kind = "zero or more" if name in _MAY_BE_ZERO else "above zero"
+        raise SettingsError(f"{name} must be a number {kind}, not {value!r}")
+    return float(value)
+
+
+def load(config, flags: dict) -> Settings:
+    """The settings from the JSON file ``config`` (or None), with every ``flags`` value that is not None over it."""
+    values = {}
+    if config is not None:
+        try:
+            values = json.loads(Path(config).read_text())
+        except (OSError, ValueError) as error:
+            raise SettingsError(f"cannot read the JSON config {config}: {error}") from error
+        if not isinstance(values, dict):
+            raise SettingsError(f"{config}: the config must be a JSON object")
+        unknown = sorted(set(values) - set(NAMES))
+        if unknown:
+            raise SettingsError(f"{config}: unknown setting {', '.join(unknown)}; the settings are {', '.join(NAMES)}")
+    values = {**values, **{name: value for name, value in flags.items() if value is not None}}
+    return replace(Settings(), **{name: _checked(name, value) for name, value in values.items()})
+
+
+def _shown(value) -> str:
+    if value is None:
+        return "auto"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return value if isinstance(value, str) else f"{value:g}"
+
+
+def describe(chosen: Settings) -> str:
+    """Each setting's current value and its default, as a run states them."""
+    lines = [f"  {name:<20} {_shown(getattr(chosen, name)):<12} (default {_shown(getattr(Settings(), name))})"
+             for name in NAMES]
+    return "\n".join(["settings:", *lines])

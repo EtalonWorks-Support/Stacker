@@ -1,0 +1,23 @@
+[project]
+name = "psf-stack"
+version = "0.1.0"
+description = "Calibrate and stack raw monochrome frames into linear masters, from the command line"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+    "astropy>=6.1",
+]
+
+[project.scripts]
+psf-stack = "stacker.cli:main"
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stacker"]

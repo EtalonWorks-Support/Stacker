@@ -1,0 +1,175 @@
+# psf-stack: an agent-first calibration and stacking tool
+
+`psf-stack` turns one target's raw frames into linear, calibrated masters, one per filter, from the command line. The
+design goal is to be **filter agnostic**: broadband, narrowband or any other filter. It is meant to be a tool that an AI agent can run
+unattended as well as a person can: efficient to call, cheap to read, and safe to retry.
+
+**This is an early version.** The stacking works, but it has been tested on one telescope and camera only, and there is
+no release yet. The agent-first interface is planned, not built. Read the [limits](#limits-today) before relying on it.
+
+## Why
+
+- **Agents do unattended work.** Stacking is a long, repeatable job with a few real decisions. A tool driven by flags
+  and files, with no windows to click, lets an agent do it, check the result and try again.
+- **Fine control over stacking.** When masters feed measurements or training data, every setting that shaped a pixel
+  should be chosen on purpose and recorded.
+- **Linear output.** Masters stay linear, with their noise measured, for work that reads pixel values.
+
+## Filter agnostic
+
+Any filter a capture program names stacks the same way: there is no list of filter names and no filter that must be
+present, and each filter may have its own exposure length. Every filter is registered to one reference frame, the
+sharpest of the filter that shows the most stars; `--reference-filter` chooses another.
+
+The rejection defaults were set on broadband data. Real narrowband sets have not yet been measured.
+
+## What it does today
+
+- Master bias, dark and flats; calibration; hot-pixel correction.
+- Star detection and registration to one reference frame for all filters, meridian flips included.
+- Flux and sky matching, a choice of rejection (`noise-model`, `winsorized`, `none`), weighted combination.
+- A WCS fitted to a local star table: 2MASS, UCAC4 or Gaia DR3. The header's pointing and pixel scale need only be
+  roughly right; a solution the stars do not firmly support is refused.
+- Darks and bias checked against the lights: gain, offset, binning, readout mode and sensor temperature.
+- For each filter a master, a variance map, a coverage map and a pixel mask (FITS), and one JSON report with the inputs, the settings,
+  each frame's weight and rejected fraction, and the frames left out and why.
+- Settings from flags or a JSON file (`--config`); each run states every setting beside its default.
+- No network calls; nothing is overwritten; a run that fails leaves no outputs.
+- Exit status 0 on success, 2 on an input or astrometry error or a bad command line.
+
+### Limits today
+
+- Monochrome cameras only.
+- Raw FITS frames with the headers the capture software wrote (`IMAGETYP`, `OBJECT`, `FILTER`, `EXPOSURE`, `EGAIN`,
+  and the pointing: `RA`, `DEC`, `SCALE`, `ANGLE`). One exposure length per filter.
+- Tested on one telescope and camera only. Plate solving has also been tested on simulated frames.
+- Plate solving needs 20 matched stars, and takes the pointing and scale from the headers (there is no blind solving).
+- **Plate solving can return a wrong solution.** On simulated frames made to be hard, with 20 or more stars in common
+  with the table, it was wrong (off by more than 0.2 pixel in the median or 1 pixel anywhere) on 5 of 129 frames where
+  stars are found only in the middle, and on 9 of 166 with lens distortion of up to 20 pixels at the corners. This affects
+  the coordinates in the header only, never the pixels.
+- **The satellite trail check is not reliable yet.** On test data it reports "fail" for roughly a third to a half of the
+  trails that are in fact gone, so it misses the mark set for it. A "fail" means: look there.
+- The tool does not fetch the star table itself and no fetch script is included yet.
+- A large run needs about 15 GB of memory and about 15 GB of temporary disk.
+
+## Install
+
+Python 3.11 or later. From this folder:
+
+    pip install .
+
+or `uv tool install .`. It needs NumPy, SciPy and Astropy, and nothing else.
+
+## Usage
+
+`psf-stack` calibrates one target's raw monochrome lights and stacks them into one linear master
+per filter, all on one common grid ([plan](docs/plan.md)). It needs flats for each
+filter, darks of each exposure the lights use, bias frames, and a table of the field's stars (below). It makes no network call:
+
+```bash
+# field-2mass.ecsv: the 2MASS stars of the field
+psf-stack --lights raw/light --object "My target" --flats raw/flat --darks raw/dark --bias raw/bias \
+    --catalogue field-2mass.ecsv --out masters/
+```
+
+The star table is any table Astropy reads. The one meant for use is the [2MASS Point Source
+Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` from IRSA, or `RAJ2000`, `DEJ2000`,
+`Jmag` as VizieR serves it); UCAC4 and Gaia DR3 columns are read too. Take a cone a little wider than the frame around
+the target.
+
+Name the flats of the target's own nights: every flat given for a filter is combined. For each filter it writes the
+master (FITS, 0 to 1 scale, TAN-SIP WCS, NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
+surviving per pixel) and a `_mask.fits`, and one `_report.json` with each frame's weight and rejected fraction, the frames left out and why,
+and the astrometric residual. Nothing is overwritten.
+
+The headers give the units (`BUNIT`), the summed exposure of the frames combined (`TOTALEXP`) and the software version
+(`SWCREATE`). The mask holds bits: 1, saturated in a frame covering the pixel; 2, replaced as a hot pixel in more than
+half of those frames; 4, masked as a satellite trail in a frame; 8, no frame left.
+
+A run is refused when the darks or bias differ from the lights in gain, offset, binning or readout mode. A light whose
+sensor temperature is more than `temperature_tolerance` from the darks' is left out, with the reason in the report, and
+a run that loses every light of a filter this way is refused. A camera header that no frame carries is not checked; one
+that only some frames carry counts as a difference. The temperature is listed as not checked when the darks or any light
+lack it. The report says which headers were checked.
+
+Rejection never touches the cores of bright stars, and on bright
+signal it removes only large excesses, so a trail crossing a galaxy or star can remain unless it is masked (below).
+
+The tuning inputs have a flag each and can be kept in a JSON file given with `--config`; a flag wins over the file, and
+the report records the values used.
+
+| Setting (config key) | Flag | Default | What it does |
+| :-- | :-- | :-- | :-- |
+| `mask_trails` | `--mask-trails` | false | leave the satellite trails found in each frame out of the combine |
+| `reference_filter` | `--reference-filter` | auto | filter whose sharpest frame everything registers to |
+| `rejection` | `--rejection` | `noise-model` | `noise-model`, `winsorized` (winsorized sigma clipping) or `none` |
+| `reject_sigma` | `--reject-sigma` | 4 | rejection threshold in standard deviations |
+| `signal_term` | `--signal-term` | 0.5 | `noise-model`: tolerated change of bright signal, as a fraction of it |
+| `protect_peak_sigma` | `--protect-peak-sigma` | 50 | `noise-model`: stars this many sky σ high are never clipped |
+| `protect_radius_fwhm` | `--protect-radius-fwhm` | 2 | `noise-model`: radius protected around such a star, in FWHM |
+| `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
+| `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
+
+```json
+{"rejection": "noise-model", "signal_term": 0.25}
+```
+
+A run first prints each setting's current value beside its default.
+
+`winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
+data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
+`none` averages every frame, which shows what rejection changes.
+
+## Satellite trails
+
+Trails are a common problem, and the aim is to remove them completely, with no artifacts.
+
+- **Found.** In each filter, every registered frame is compared with the median of the frames, where stars and the target
+  largely cancel, and straight lines in the difference are measured.
+- **Recorded.** The report gives each frame's trails: end points in the master's pixels and in the frame's own, length,
+  width and peak brightness (in units of the frame's noise).
+- **Masked.** With `--mask-trails` a trail's pixels are left out of the combine, around bright stars too. The mask file
+  marks them (bit 4). Without it, rejection alone removes trails, and on bright signal a trail can survive.
+- **Checked.** The recorded positions are compared with each master: in every 256 px of a trail, the level and noise
+  along it against the two sides. The report says pass or fail for each trail, masked or not. Stars and structure in the
+  sky along a trail can fail it although the trail is gone: a fail means "look here", not proof of residue.
+
+With only a handful of frames the noise part of the check can fail although the trail is gone: leaving a frame out
+raises the noise along the trail.
+
+A trail must be a few times the frame's noise and about 200 px long to be found. A fainter one is left to rejection.
+
+## Agent-first design (planned)
+
+The aim is that an agent can use the tool from its help text and its output alone, spending few tokens and no retries on
+guesswork.
+
+| Principle | What it would mean |
+| :-- | :-- |
+| Machine-readable results | a structured (JSON) summary of a run on standard output, not only in a report file |
+| Quiet by default | short progress lines; detail on request, so an agent's context is not filled with logs |
+| Errors that can be acted on | a stable error code and exit status for each kind of failure, naming the file and the fix |
+| Look before running | a dry run that lists the frames chosen, what is missing, and the disk and memory needed |
+| Cheap to retry | a run that resumes from finished calibration masters and registered frames |
+| Self-describing | the settings, their ranges and the output layout available as data |
+| Checkable quality | per-master measures in the summary, so an agent can judge a result without opening images |
+
+None of these is built yet. Which to build, and in what form, will be set out in a design plan.
+
+## Acknowledgement
+
+This tool can use the 2MASS Point Source Catalog. This publication makes use of data products from the Two Micron All Sky
+Survey, which is a joint project of the University of Massachusetts and the Infrared Processing and Analysis
+Center/California Institute of Technology, funded by the National Aeronautics and Space Administration and the National
+Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
+
+## Open source
+
+`psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Etalonworks LLC (see [NOTICE](NOTICE)).
+The licence does not grant any right to the Etalonworks name or logos. Contributions are accepted under the same licence.
+
+**No release yet.** There are no tags, packages or prebuilt star files; install from a checkout.
+
+The tool needs no Gaia data. The table meant for use is the 2MASS Point Source Catalog. The package imports nothing outside itself but NumPy, SciPy
+and Astropy (all BSD-3).

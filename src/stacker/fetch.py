@@ -22,8 +22,10 @@ import http.client
 import json
 import os
 import re
+import signal
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -51,6 +53,13 @@ def _source(url, sha256) -> tuple[str, str]:
                        "or give psf-stack a table of the field instead")
     if not url.lower().startswith(("http://", "https://")):
         raise _Refused(f"the address must begin with http:// or https://, not {url!r}")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        usable = bool(parts.hostname) and (parts.port is None or parts.port > 0)
+    except ValueError:
+        usable = False
+    if not usable:
+        raise _Refused(f"not an address that can be used: {url!r}")
     if not re.fullmatch("[0-9a-fA-F]{64}", sha256):
         raise _Refused(f"a SHA-256 is 64 hexadecimal digits, not {sha256!r}")
     return url, sha256.lower()
@@ -67,9 +76,9 @@ def _digest(path: Path) -> str:
 def fetch(out, url: str, sha256: str) -> bool:
     """Put the file at ``url`` in ``out``; False when ``out`` holds it already. ``out`` appears whole or not at all."""
     out = Path(out)
-    if out.exists():
-        if out.is_file() and _digest(out) == sha256:
-            return False
+    if out.exists() and out.is_file() and _digest(out) == sha256:
+        return False
+    if out.exists() or out.is_symlink():  # a link to a disk that is away is not to be replaced either
         raise OSError(f"{out} exists and is not the table asked for; nothing is overwritten")
     out.parent.mkdir(parents=True, exist_ok=True)
     partial = out.with_name(f".{out.name}.{os.getpid()}.part")
@@ -90,7 +99,7 @@ def fetch(out, url: str, sha256: str) -> bool:
             raise OSError(f"the download stopped after {received} of {total} bytes")
         if digest.hexdigest() != sha256:
             raise OSError(f"the file's SHA-256 is {digest.hexdigest()}, not {sha256}; it was not kept")
-        os.replace(partial, out)
+        _publish(partial, out)
     except urllib.error.URLError as error:  # an HTTPError is one, and its text holds the status
         raise OSError(f"cannot download {url}: {error}") from error
     except http.client.HTTPException as error:
@@ -98,6 +107,24 @@ def fetch(out, url: str, sha256: str) -> bool:
     finally:
         partial.unlink(missing_ok=True)
     return True
+
+
+def _publish(partial: Path, out: Path) -> None:
+    """Give the whole download its name, unless something took the name while it ran."""
+    try:
+        os.link(partial, out)  # fails, unlike a rename, when the name is taken
+        return
+    except FileExistsError:
+        pass
+    except OSError:  # a disk without hard links
+        if not out.exists() and not out.is_symlink():
+            os.replace(partial, out)
+            return
+    raise OSError(f"{out} exists now; nothing is overwritten")
+
+
+def _stopped(number, _frame):
+    raise SystemExit(128 + number)  # unwinds, so that the part file is removed
 
 
 def main(argv=None) -> int:
@@ -108,6 +135,7 @@ def main(argv=None) -> int:
     parser.add_argument("--json", action="store_true",
                         help="print one JSON object on standard output; progress goes to standard error")
     args = parser.parse_args(argv)
+    before = signal.signal(signal.SIGTERM, _stopped)
     try:
         url, sha256 = _source(args.url, args.sha256)
         downloaded = fetch(args.out, url, sha256)
@@ -117,6 +145,8 @@ def main(argv=None) -> int:
         return _fail(args, "io", str(error))
     except Exception as error:  # noqa: BLE001 - --json answers with its one object whatever goes wrong
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
+    finally:
+        signal.signal(signal.SIGTERM, before)
     size = Path(args.out).stat().st_size
     if args.json:
         print(json.dumps({"status": "ok", "path": str(args.out), "bytes": size, "sha256": sha256,

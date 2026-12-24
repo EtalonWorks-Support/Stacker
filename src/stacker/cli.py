@@ -20,7 +20,7 @@ import json
 import sys
 import traceback
 
-from . import __version__, astrometry, combine, pipeline, settings, stopping
+from . import __version__, astrometry, combine, localnorm, pipeline, settings, stopping
 
 
 _NUMBERS = {
@@ -40,6 +40,7 @@ _NUMBERS = {
 }
 _OTHERS = {
     "rejection": "rejection method",
+    "local_normalization": "bring each frame's sky to the cleanest night's by a smooth surface fitted to the difference",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
     "nightly_flats": "divide each light by its own night's flat (the combined flat for a night without its own), "
                      "not by one flat per filter from every night",
@@ -86,6 +87,8 @@ def _description(parser) -> dict:
                              "array" if isinstance(default, tuple) else "string")
         if name == "rejection":
             entry["choices"] = list(combine.METHODS)
+        if name == "local_normalization":
+            entry["choices"] = list(localnorm.METHODS)
         described.append(entry)
     return {"version": __version__,
             "inputs": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions if a.required],
@@ -143,6 +146,8 @@ def main(argv=None) -> int:
     tuning = parser.add_argument_group("tuning", "each also a key of the --config file; a flag wins over the file")
     tuning.add_argument("--config", help="JSON file of tuning inputs")
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
+    tuning.add_argument("--local-normalization", choices=localnorm.METHODS,
+                        help=f"{_OTHERS['local_normalization']} (default off)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
                         help=f"{_OTHERS['mask_trails']} (default off)")
     tuning.add_argument("--nightly-flats", action="store_true", default=None,

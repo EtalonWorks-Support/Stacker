@@ -19,7 +19,7 @@ import math
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
-from . import calibrate, combine
+from . import calibrate, combine, localnorm
 
 
 class SettingsError(ValueError):
@@ -35,6 +35,7 @@ class Settings:
     protect_radius_fwhm: float = combine.PROTECT_RADIUS_FWHM
     hot_sigma: float = calibrate.HOT_SIGMA
     temperature_tolerance: float = calibrate.TEMPERATURE_TOLERANCE
+    local_normalization: str = localnorm.METHODS[0]
     mask_trails: bool = False
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
@@ -66,6 +67,10 @@ def _checked(name: str, value):
     if name == "rejection":
         if value not in combine.METHODS:
             raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
+        return value
+    if name == "local_normalization":
+        if value not in localnorm.METHODS:
+            raise SettingsError(f"local_normalization must be one of {', '.join(localnorm.METHODS)}, not {value!r}")
         return value
     if name == "filter_sharpness":
         pairs = [f"{k}={v}" for k, v in value.items()] if isinstance(value, dict) else value

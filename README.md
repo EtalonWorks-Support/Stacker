@@ -250,6 +250,15 @@ frame may stand higher at a star's peak and a broader one in a star's wings befo
 data tested so far `noise-model` did better, so it is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
+## Gradients that differ between nights
+
+`--local-normalization plane` (or `quadratic`; default off) brings each frame's sky to a reference by a smooth
+surface, before rejection and the combine. The reference is the mean of up to 20 of the quietest frames of the
+quietest night. The surface is fitted to the difference between a frame and the reference, so stars and nebulae that
+both hold are not taken for sky. A frame that overlaps the reference only in a narrow strip gets a simpler surface,
+down to one constant. The master keeps the reference's own gradient: removing that is left to you. Flux scales stay
+one number per frame. The report lists the reference frames and each frame's surface.
+
 ## Matching star sizes between filters
 
 For colour pictures, `psf-stack-match` blurs the masters of the filters you choose until their stars have one shape, so

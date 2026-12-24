@@ -32,7 +32,7 @@ from astropy.time import Time
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, memory, nights, outliers, register, stars, starsize, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -602,7 +602,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
 
         for name, (n_members, registered, measured, dropped) in prepared_filters.items():
             (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
-             advice, finer, listed) = _stack_filter(
+             advice, finer, listed, normalised) = _stack_filter(
                  registered, measured, reference, name, temporary, shape, protect, pool,
                  replace(settings, sharpness=factors[name]), {f.path: i for i, f in enumerate(by_filter[name])})
             excluded.extend(dropped)
@@ -626,6 +626,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                  "rejected_fraction": float(r), "trails": found_here}
                 for (frame, transform), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
                                                               trail_records)],
+                **({"local_normalization": normalised} if normalised else {}),
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
             on_master = stars.detect(np.nan_to_num(result.image, nan=float(np.nanmedian(result.image))))
@@ -934,6 +935,14 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                           hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape,
                           keep_calibrated=settings.drizzle != "off"), jobs))
     half_covered = _half_covered(np.load(stack_path, mmap_mode="r"))  # before anything is masked
+    normalised = None
+    if settings.local_normalization != "off":
+        stack = np.load(stack_path, mmap_mode="r+")
+        normalised = localnorm.normalise(stack, scales, offsets, [nights.night(f.raw.header) for f, _ in registered],
+                                         [frame.stars.sigma for frame, _ in registered],
+                                         method=settings.local_normalization, protect=protect)
+        stack.flush()
+        del stack
 
     egain = float(anchor_frame.raw.header["EGAIN"])
     sigmas, gain = [frame.stars.sigma for frame, _ in registered], egain * frames.FULL_SCALE
@@ -1015,6 +1024,11 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                     image = np.float32(factor) * np.load(frame.calibrated) + np.float32(offset)
                     out = register.Transform(np.linalg.inv(move.matrix), 0, 0.0)
                     bad = register.warp_nearest(rejected[i].view(np.uint8), out, image.shape).astype(bool)
+                    if normalised:
+                        for y in range(0, image.shape[0], 256):
+                            yy, xx = np.mgrid[y:min(y + 256, image.shape[0]), 0:image.shape[1]].astype(np.float64)
+                            image[y:y + yy.shape[0]] -= localnorm.surface(normalised.coefficients[i], *out.apply(xx, yy),
+                                                                          shape)
                     yield image, ~(bad | hot)
 
             dropped_on = (scale, pixfrac, *drizzle.combine(own_pixels(), moves, weights=result.weights, shape=shape,
@@ -1038,4 +1052,11 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    return result, mask, header, records, checks, numbers, half_covered, registered, advice, dropped_on, listed
+    if normalised:
+        header["LOCNORM"] = (settings.local_normalization, "local normalization surface")
+        numbers = [{**number, "background": [float(c) for c in found_on]}
+                   for number, found_on in zip(numbers, normalised.coefficients)]
+        normalised = {"method": settings.local_normalization,
+                      "reference_frames": [str(registered[i][0].raw.path) for i in normalised.reference]}
+    return (result, mask, header, records, checks, numbers, half_covered, registered, advice, dropped_on, listed,
+            normalised)

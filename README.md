@@ -242,7 +242,7 @@ the narrowest. On real frames of four filters this closed about a third of the g
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.
-`none` averages every frame, which shows what rejection changes.
+`none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
 ## Satellite trails
 
@@ -283,8 +283,9 @@ for you or your agent to judge. The tool does not say what an item is. Each has:
 - `in_stack`: `yes`, `no` or `partly`, whether its pixels are in the master.
 
 **A listed item away from stars is removed from the master by default**: its pixels in that frame are left out, and the
-rest of the frame counts as usual. An item seen in one frame is usually not what a picture or a measurement is after. No
-pixel loses its last frame. Items near a star (mostly seeing changes) are left to rejection. `--keep-flagged` leaves
+rest of the frame counts as usual. An item seen in one frame is usually not what a picture or a measurement is after.
+Removal never takes a pixel's last frame, and where it leaves two frames or fewer, rejection leaves them in. A streak
+long enough to count as a satellite that the trail search did not find is removed the same way, though it is not listed. Items near a star (mostly seeing changes) are left to rejection. `--keep-flagged` leaves
 every listed item in; `--keep-outlier ID` keeps one and `--remove-outlier ID` takes one out (also near a star). Both can
 be given more than once, or as `keep_outliers` and `remove_outliers` lists in the config file; write the rerun to a new
 folder. Each item says `removed` and `in_stack`. To measure a mover, use the single frames.

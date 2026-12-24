@@ -681,24 +681,34 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
 
 def _remove_flagged(stack, detections, spare, chosen: dict, keep_flagged: bool) -> list:
     """Take each frame's listed items out of its registered frame: those away from stars unless all are to be kept, and
-    those named for removal. Named items to keep, and all with ``keep_flagged``, are spared from rejection instead. No
-    pixel loses its last frame. Returns ``(frame, item, ys, xs)`` for what was taken out."""
+    those named for removal. A long streak that the trail search does not have goes the same way. Named items to keep,
+    and all with ``keep_flagged``, are spared from rejection instead. Removal takes no pixel's last frame, and where it
+    leaves two frames or fewer rejection leaves them in. Returns ``(frame, item, ys, xs)`` for what was taken out."""
     shape = stack.shape[1:]
     left = sum(np.isfinite(frame).astype(np.uint16) for frame in stack)
     out = []
     for i, items in enumerate(detections):
-        for item in (d for d in items if d.category is None):
+        kept = np.zeros(shape, bool)  # what the caller named to keep, out of a neighbour's reach
+        for item in items:
+            if (i, item) in chosen["keep"] and (i, item) not in chosen["remove"]:
+                kept[item.pixels(shape)] = True
+        spare[i][kept] = True
+        for item in (d for d in items if d.category is None or d.by_length):
             named = (i, item) in chosen["remove"]
-            if (i, item) in chosen["keep"] or (keep_flagged and not named):
-                spare[i][item.pixels(shape)] = True
+            if not named and ((i, item) in chosen["keep"] or keep_flagged):
+                if item.category is None:
+                    spare[i][item.pixels(shape)] = True
             elif named or not item.near_star:
                 ys, xs = item.pixels(shape)
-                take = np.isfinite(stack[i][ys, xs]) & (left[ys, xs] > 1)
+                take = np.isfinite(stack[i][ys, xs]) & (left[ys, xs] > 1) & ~kept[ys, xs]
                 ys, xs = ys[take], xs[take]
                 stack[i][ys, xs] = np.nan
                 left[ys, xs] -= 1
                 if ys.size:
                     out.append((i, item, ys, xs))
+    for _, _, ys, xs in out:
+        few = left[ys, xs] <= 2
+        spare[:, ys[few], xs[few]] = True
     return out
 
 
@@ -752,7 +762,8 @@ def _outlier_items(name: str, listed: _Listed, registered, wcs) -> list:
             sky = wcs.pixel_to_world(d.x, d.y)
             fx, fy = transform.apply(d.x, d.y)
             line = lineups.get(id(d))
-            reason = ("a short streak" if outliers.streak(d, listed.fwhm) else "lines up across frames" if line else
+            short = outliers.streak(d, listed.fwhm) and not (d.near_star or d.touches_edge)
+            reason = ("a short streak" if short else "lines up across frames" if line else
                       "near a bright star" if d.near_star else "differs from the other frames")
             items.append({
                 "id": f"{name}-{listed.numbers[i]}-{round(d.x)}-{round(d.y)}", "filter": name,
@@ -902,6 +913,17 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
     min_length = settings.min_trail_length / float(anchor_frame.raw.header["SCALE"])
     found = [[t for t in frame_trails if t.length >= min_length] for frame_trails in found]
     listed, spare, spare_path = None, None, temporary / "spare.npy"
+    if settings.mask_trails:
+        stack, flags = np.load(stack_path, mmap_mode="r+"), np.load(flags_path, mmap_mode="r+")
+        for i, frame_trails in enumerate(found):
+            for trail in frame_trails:
+                on = trails.band(shape, trail)
+                stack[i][on] = np.nan
+                flags[i][on] |= combine.TRAIL_BIT
+        stack.flush()
+        flags.flush()
+        del stack, flags
+
     if settings.flag_outliers:
         flags = np.load(flags_path, mmap_mode="r")
         for i, ((frame, _), items) in enumerate(zip(registered, detections)):
@@ -919,17 +941,6 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
         stack.flush()
         del stack
         listed.not_found = chosen["not_found"]
-    if settings.mask_trails:
-        stack, flags = np.load(stack_path, mmap_mode="r+"), np.load(flags_path, mmap_mode="r+")
-        for i, frame_trails in enumerate(found):
-            for trail in frame_trails:
-                on = trails.band(shape, trail)
-                stack[i][on] = np.nan
-                flags[i][on] |= combine.TRAIL_BIT
-        stack.flush()
-        flags.flush()
-        del stack, flags
-
     rejected_path = temporary / "rejected.npy"
     rejected = None
     if settings.drizzle != "off" or listed:

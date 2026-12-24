@@ -52,6 +52,7 @@ class Detection:
     nearest_star: float | None = None
     near_star: bool = False
     lineup: dict | None = field(default=None)
+    by_length: bool = False       # a satellite's by its length alone: the trail search has no such trail
 
     def pixels(self, shape, grow: int = 2):
         """Its pixels grown by ``grow``, as index arrays within ``shape``."""
@@ -121,8 +122,9 @@ def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm:
     for item in found:
         x, y = int(round(item.x)), int(round(item.y))
         x, y = min(max(x, 0), shape[1] - 1), min(max(y, 0), shape[0] - 1)
-        if any(b[item.ys, item.xs].mean() > 0.5 for b in bands) or (min_length and streak(item, fwhm) and item.length >= min_length):
-            item.category = "satellite_trail"
+        searched = any(b[item.ys, item.xs].mean() > 0.5 for b in bands)
+        if searched or (min_length and streak(item, fwhm) and item.length >= min_length):
+            item.category, item.by_length = "satellite_trail", not searched
         elif repaired[item.ys, item.xs].mean() > 0.3:
             item.category = "sensor"
         elif item.pixel_peak >= _SHARP_PEAK and item.sharpness > sharp:

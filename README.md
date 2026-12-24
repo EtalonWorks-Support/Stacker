@@ -174,6 +174,9 @@ the report records the values used.
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
+| `min_weight` | `--min-weight` | 0.05 | leave out a frame weighing under this part of the best frame in its filter |
+| `max_fwhm` | `--max-fwhm` | 0 | leave out a frame with stars wider than this times its filter's median; 0: no limit |
+| `max_eccentricity` | `--max-eccentricity` | 0 | leave out a frame with stars longer than this eccentricity; 0: no limit |
 
 ```json
 {"rejection": "noise-model", "signal_term": 0.25}
@@ -185,6 +188,11 @@ A frame's weight is `1 / noise²`, from its sky noise on the common flux scale, 
 `sharpness` above 0 it is also multiplied by `(best width / width)^(2 × sharpness)`, where width is the frame's star
 width measured on bright stars it shares with the filter's best frame: at 1 the weight is in proportion to `1 / (noise × width)²`, which favours a sharper master over a deeper one.
 The report gives each frame's weight and star width, and the master's header the factor (`SHARPWT`).
+
+The report gives for every frame its star width (`fwhm_px`), `eccentricity` (the median over bright stars, 0 for round)
+and `relative_snr` (1 for the filter's best). A frame left out by `min_weight`, `max_fwhm` or `max_eccentricity` is
+listed under `excluded` with those figures and the reason. Noise makes a faint frame's stars read somewhat longer than
+they are, so read a few reports before choosing `max_eccentricity`.
 
 Registered frames leave uneven edges, with `NaN` where no frame has data. With `autocrop`, each filter also gets
 `{object}_{filter}_autocrop.fits`: the largest upright rectangle that at least half the frames of every filter cover, the

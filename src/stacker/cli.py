@@ -31,6 +31,9 @@ _NUMBERS = {
     "hot_sigma": "master dark pixels this far above the median are replaced",
     "temperature_tolerance": "degrees C a light or the bias may differ from the darks",
     "sharpness": "0 to 1: how much narrower stars raise a frame's weight (0: noise alone)",
+    "min_weight": "leave out a frame whose weight is under this part of the best frame's in its filter",
+    "max_fwhm": "leave out a frame whose stars are wider than this times its filter's median (0: no limit)",
+    "max_eccentricity": "leave out a frame whose stars are longer than this eccentricity (0: no limit)",
 }
 _OTHERS = {
     "rejection": "rejection method",

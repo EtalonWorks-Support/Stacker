@@ -485,7 +485,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
-            result, mask, header, trail_records, trail_checks, sharpness, half_covered = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            (result, mask, header, trail_records, trail_checks, numbers, half_covered, registered,
+             dropped) = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            excluded.extend(dropped)
             keep_rectangle &= half_covered
             header["OBJECT"] = obj
             header.update(solution.wcs.to_header(relax=True))
@@ -499,8 +501,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
             report["filters"][name] = {"master": str(out / master_name(obj, name)),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
-                {"file": str(frame.raw.path), "weight": float(w), **width, "rejected_fraction": float(r), "trails": found_here}
-                for (frame, _), w, width, r, found_here in zip(registered, result.weights, sharpness, result.rejected,
+                {"file": str(frame.raw.path), "weight": float(w), **number, "rejected_fraction": float(r), "trails": found_here}
+                for (frame, _), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
                                                               trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
@@ -523,6 +525,52 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         for target in (*targets, report_file):
             os.replace(temporary / target.name, target)
     return report
+
+
+@dataclass
+class _Grades:
+    anchor: _Frame      # the frame the others are scaled to
+    scales: list
+    numbers: list       # for each frame, what the report says of it
+    reasons: list       # for each frame, why it is left out, or None
+
+
+def _grade(registered, reference, limits: Settings | None = None) -> _Grades:
+    """Each frame's flux scale, star width, eccentricity and signal to noise, from the bright stars it shares with the
+    filter's best frame; and, with ``limits``, why a frame is left out."""
+    anchor_frame = _best([frame for frame, _ in registered])
+    at_anchor = next(i for i, (frame, _) in enumerate(registered) if frame is anchor_frame)
+    fluxes, widths, shapes = ([_by_reference_star(frame, transform, reference, measure)
+                               for frame, transform in registered] for measure in ("flux", "fwhm", "ecc"))
+    scales = []
+    for (frame, _), flux in zip(registered, fluxes):
+        scale = _scale(fluxes[at_anchor], flux)
+        if scale is None:
+            raise StackError(f"{frame.raw.path}: too few stars in common to scale its flux")
+        scales.append(scale)
+    relative = [_scale(width, widths[at_anchor]) for width in widths]
+    eccentricity = [float(np.median(e[np.isfinite(e)][:_SCALE_STARS])) if np.isfinite(e).any() else None
+                    for e in shapes]
+    noise = [frame.stars.sigma * scale for (frame, _), scale in zip(registered, scales)]
+    anchor_px = float(np.median(anchor_frame.stars.fwhm))
+    numbers = [{"relative_fwhm": w, "fwhm_px": w * anchor_px, "eccentricity": e, "relative_snr": min(noise) / n}
+               for w, e, n in zip(relative, eccentricity, noise)]
+    reasons = [None] * len(registered)
+    if limits is not None:
+        weights = np.array([n["relative_snr"] ** 2 * n["relative_fwhm"] ** (-2 * limits.sharpness) for n in numbers])
+        middle = float(np.median(relative))
+        for i, (number, weight) in enumerate(zip(numbers, weights / weights.max())):
+            why = []
+            if weight < limits.min_weight:
+                why.append(f"weight {weight:.3f} of the best frame's, below min_weight {limits.min_weight:g}")
+            if limits.max_fwhm and number["relative_fwhm"] > limits.max_fwhm * middle:
+                why.append(f"star width {number['relative_fwhm'] / middle:.2f} times the filter's median, above "
+                           f"max_fwhm {limits.max_fwhm:g}")
+            if limits.max_eccentricity and (number["eccentricity"] or 0) > limits.max_eccentricity:
+                why.append(f"eccentricity {number['eccentricity']:.2f}, above max_eccentricity "
+                           f"{limits.max_eccentricity:g}")
+            reasons[i] = "; ".join(why) or None
+    return _Grades(anchor_frame, scales, numbers, reasons)
 
 
 def _half_covered(stack, rows_per_strip: int = 256) -> np.ndarray:
@@ -550,20 +598,22 @@ def _write_cropped(temporary: Path, obj: str, names, keep: np.ndarray) -> dict:
 
 def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings):
     """Normalise one filter's registered frames to its best frame, then reject and combine them."""
-    anchor_frame = _best([frame for frame, _ in registered])
-    fluxes = [_by_reference_star(frame, transform, reference, "flux") for frame, transform in registered]
-    at_anchor = next(i for i, (frame, _) in enumerate(registered) if frame is anchor_frame)
-    anchor = fluxes[at_anchor]
-    # each frame's star width over the anchor's, from the same bright stars as the flux
-    widths = [_by_reference_star(frame, transform, reference, "fwhm") for frame, transform in registered]
-    relative = [_scale(width, widths[at_anchor]) for width in widths]
-    scales, offsets = [], []
-    for (frame, _), flux in zip(registered, fluxes):
-        scale = _scale(anchor, flux)
-        if scale is None:
-            raise StackError(f"{frame.raw.path}: too few stars in common to scale its flux")
-        scales.append(scale)
-        offsets.append(anchor_frame.stars.sky - scale * frame.stars.sky)
+    measured = _grade(registered, reference, settings)
+    dropped = [{"file": str(frame.raw.path), "reason": reason, **numbers}
+               for (frame, _), numbers, reason in zip(registered, measured.numbers, measured.reasons) if reason]
+    if dropped:
+        for (frame, _), reason in zip(registered, measured.reasons):
+            if reason:
+                frame.calibrated.unlink()
+                _saturated_path(frame.calibrated).unlink()
+        registered = [pair for pair, reason in zip(registered, measured.reasons) if not reason]
+        if len(registered) < _MIN_FRAMES:
+            raise StackError(f"{name}: only {len(registered)} frames are within the limits; "
+                             f"{Path(dropped[0]['file']).name}: {dropped[0]['reason']}")
+        measured = _grade(registered, reference)  # against the frames that stay
+    anchor_frame, scales, numbers = measured.anchor, measured.scales, measured.numbers
+    offsets = [anchor_frame.stars.sky - scale * frame.stars.sky for (frame, _), scale in zip(registered, scales)]
+    relative = [n["relative_fwhm"] for n in numbers]
 
     stack_path = temporary / "stack.npy"
     np.lib.format.open_memmap(stack_path, "w+", np.float32, (len(registered), *shape)).flush()
@@ -610,5 +660,4 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    sharpness = [{"relative_fwhm": w, "fwhm_px": w * float(np.median(anchor_frame.stars.fwhm))} for w in relative]
-    return result, mask, header, records, checks, sharpness, half_covered
+    return result, mask, header, records, checks, numbers, half_covered, registered, dropped

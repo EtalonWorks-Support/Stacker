@@ -39,11 +39,15 @@ class Settings:
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
     autocrop: bool = False
+    min_weight: float = 0.05     # of the best frame's weight in its filter
+    max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
+    max_eccentricity: float = 0.0  # 0: no limit
 
 
 NAMES = tuple(f.name for f in fields(Settings))
-MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance", "sharpness")
-AT_MOST = {"sharpness": 1}
+MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance", "sharpness",
+               "min_weight", "max_fwhm", "max_eccentricity")
+AT_MOST = {"sharpness": 1, "min_weight": 1, "max_eccentricity": 1}
 
 
 def _checked(name: str, value):

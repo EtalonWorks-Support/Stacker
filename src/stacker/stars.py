@@ -40,6 +40,7 @@ class Stars:
     fwhm: np.ndarray
     sky: float
     sigma: float
+    ecc: np.ndarray = field(default_factory=lambda: np.zeros(0))  # eccentricity, sqrt(1 - (minor / major) ** 2)
     saturated_x: np.ndarray = field(default_factory=lambda: np.zeros(0))
     saturated_y: np.ndarray = field(default_factory=lambda: np.zeros(0))
 
@@ -84,7 +85,8 @@ def _spread(cells: np.ndarray, n: int, axis: int) -> np.ndarray:
 def resolved(found: Stars) -> Stars:
     """Without the detections far narrower than the frame's stars: hot pixels and cosmic rays."""
     keep = found.fwhm >= _NARROW * np.median(found.fwhm) if found.fwhm.size else np.zeros(0, bool)
-    return replace(found, **{n: getattr(found, n)[keep] for n in ("x", "y", "flux", "peak", "fwhm")})
+    return replace(found, **{n: getattr(found, n)[keep] for n in ("x", "y", "flux", "peak", "fwhm", "ecc")
+                             if getattr(found, n).size})
 
 
 def detect(image: np.ndarray, max_stars: int = _MAX_STARS) -> Stars:
@@ -107,15 +109,16 @@ def detect(image: np.ndarray, max_stars: int = _MAX_STARS) -> Stars:
     rows.sort(reverse=True)
     measured = [m for m in (_measure(image, residual, finite, y, x, area) for _, y, x, area in rows[:max_stars]) if m]
     out = sorted((m for m in measured if m[3] < SATURATED and m[2] > 0), key=lambda m: -m[2])
-    columns = np.array([(x, y, flux, peak, fwhm) for x, y, flux, peak, fwhm in out], float).reshape(-1, 5).T
+    x, y, flux, peak, fwhm, ecc = np.array(out, float).reshape(-1, 6).T
     width = float(np.median([m[4] for m in out])) if out else 0.0
-    saturated = np.array([(x, y) for x, y, _, peak, fwhm in measured
-                          if peak >= SATURATED and fwhm >= _NARROW * width], float).reshape(-1, 2).T
-    return Stars(*columns, sky=sky, sigma=sigma, saturated_x=saturated[0], saturated_y=saturated[1])
+    saturated = np.array([(m[0], m[1]) for m in measured
+                          if m[3] >= SATURATED and m[4] >= _NARROW * width], float).reshape(-1, 2).T
+    return Stars(x, y, flux, peak, fwhm, sky=sky, sigma=sigma, ecc=ecc, saturated_x=saturated[0],
+                 saturated_y=saturated[1])
 
 
 def _measure(image, residual, finite, y0, x0, area):
-    """``(x, y, flux, peak, fwhm)`` by Gaussian-weighted moments, or None for a clipped source."""
+    """``(x, y, flux, peak, fwhm, eccentricity)`` by Gaussian-weighted moments, or None for a clipped source."""
     half = int(np.clip(np.sqrt(area), 6, 20))
     x, y, width = float(x0), float(y0), half / 2.5  # width: the weighting Gaussian's sigma
     for _ in range(4):
@@ -142,4 +145,16 @@ def _measure(image, residual, finite, y0, x0, area):
     fwhm = 2.3548 * width
     radius = min(_APERTURE_FWHM * fwhm, half)
     flux = float(data[(xx - x) ** 2 + (yy - y) ** 2 <= radius ** 2].sum())
-    return x, y, flux, float(image[box].max()), fwhm
+    return x, y, flux, float(image[box].max()), fwhm, _eccentricity(weighted, total, xx - x, yy - y, width)
+
+
+def _eccentricity(weighted, total, dx, dy, width) -> float:
+    """From the second moments under the Gaussian weight of sigma ``width``, with the weight taken out again; NaN where
+    that leaves no ellipse."""
+    cross = (weighted * dx * dy).sum()
+    seen = np.array([[(weighted * dx ** 2).sum(), cross], [cross, (weighted * dy ** 2).sum()]]) / total
+    try:
+        short, long = np.linalg.eigvalsh(np.linalg.inv(np.linalg.inv(seen) - np.eye(2) / width ** 2))
+    except np.linalg.LinAlgError:
+        return np.nan
+    return float(np.sqrt(1 - short / long)) if short > 0 else np.nan

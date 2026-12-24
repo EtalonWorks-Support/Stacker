@@ -179,8 +179,8 @@ the report records the values used.
 A run first prints each setting's current value beside its default.
 
 A frame's weight is `1 / noise²`, from its sky noise on the common flux scale, which gives the deepest master. With
-`sharpness` above 0 it is also multiplied by `(best width / width)^(2 × sharpness)`, where width is the frame's median
-star width: at 1 the weight is in proportion to `1 / (noise × width)²`, which favours a sharper master over a deeper one.
+`sharpness` above 0 it is also multiplied by `(best width / width)^(2 × sharpness)`, where width is the frame's star
+width measured on bright stars it shares with the filter's best frame: at 1 the weight is in proportion to `1 / (noise × width)²`, which favours a sharper master over a deeper one.
 The report gives each frame's weight and star width, and the master's header the factor (`SHARPWT`).
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the

@@ -40,7 +40,7 @@ class Settings:
 
 
 NAMES = tuple(f.name for f in fields(Settings))
-_MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance")
+MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance")
 
 
 def _checked(name: str, value):
@@ -57,8 +57,8 @@ def _checked(name: str, value):
             raise SettingsError(f"reference_filter must be a filter name, not {value!r}")
         return value
     number = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    if not number or value < 0 or (value == 0 and name not in _MAY_BE_ZERO):
-        kind = "zero or more" if name in _MAY_BE_ZERO else "above zero"
+    if not number or value < 0 or (value == 0 and name not in MAY_BE_ZERO):
+        kind = "zero or more" if name in MAY_BE_ZERO else "above zero"
         raise SettingsError(f"{name} must be a number {kind}, not {value!r}")
     return float(value)
 

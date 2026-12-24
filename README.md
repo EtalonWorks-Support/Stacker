@@ -5,7 +5,7 @@ design goal is to be **filter agnostic**: broadband, narrowband or any other fil
 unattended as well as a person can: efficient to call, cheap to read, and safe to retry.
 
 **This is an early version.** The stacking works, but it has been tested on one telescope and camera only, and there is
-no release yet. The agent-first interface is planned, not built. Read the [limits](#limits-today) before relying on it.
+no release yet. The agent-first interface is partly built. Read the [limits](#limits-today) before relying on it.
 
 ## Why
 
@@ -35,7 +35,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
   each frame's weight and rejected fraction, and the frames left out and why.
 - Settings from flags or a JSON file (`--config`); each run states every setting beside its default.
 - No network calls; nothing is overwritten; a run that fails leaves no outputs.
-- Exit status 0 on success, 2 on an input or astrometry error or a bad command line.
+- An exit status of its own for each kind of failure ([below](#for-agents)).
 
 ### Limits today
 
@@ -159,6 +159,7 @@ A trail must be a few times the frame's noise and about 200 px long to be found.
 ## For agents
 
 ```bash
+psf-stack --describe             # inputs, settings, outputs and exit statuses as JSON; no other argument needed
 psf-stack ... --dry-run --json   # the checks a run makes, what it would write, the temporary disk it needs
 psf-stack ... --json             # one JSON object on standard output; progress on standard error
 ```
@@ -166,10 +167,21 @@ psf-stack ... --json             # one JSON object on standard output; progress 
 With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean
 rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, and then the astrometry
 (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames,
-outputs and `temporary_disk_bytes` instead. A failure is `{"status": "error", "code": ..., "message": ...}`, where the
-code is `inputs`, `astrometry`, `settings`, `header`, `io` or
-`internal` (anything else, such as a damaged file or running out of memory; the traceback is on standard error); the exit status is 2, and a bad command line prints usage
-rather than JSON. A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
+outputs and `temporary_disk_bytes` instead. A failure is `{"status": "error", "code": ..., "message": ...}`, and the
+exit status says which kind it was, with or without `--json`:
+
+| Exit status | Code | Meaning |
+| --: | :-- | :-- |
+| 0 | | done |
+| 1 | `internal` | anything unforeseen, such as a damaged file or running out of memory; a traceback is on standard error |
+| 2 | | the command line cannot be read; usage is printed, never JSON |
+| 3 | `inputs` | the frames cannot be stacked: missing or mismatched calibration frames, too few usable lights, or an output that exists already |
+| 4 | `astrometry` | the star table cannot be used, or no plate solution is firmly supported |
+| 5 | `settings` | a tuning input or the `--config` file cannot be used |
+| 6 | `header` | a FITS header or a table column that is needed is missing |
+| 7 | `io` | a file or folder cannot be read or written |
+
+A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
 whether frames will register or the field will plate-solve.
 
 ## Agent-first design
@@ -187,8 +199,9 @@ guesswork.
 | Self-describing | the settings, their ranges and the output layout available as data |
 | Checkable quality | per-master measures in the summary, so an agent can judge a result without opening images |
 
-The first is built (above), and the fourth except for the memory estimate (a dry run names the first thing missing);
-each master's noise and trail counts are a start on the last. The rest are not built.
+The first is built (above); the fourth except for the memory estimate (a dry run names the first thing missing);
+of the third, the exit statuses, with messages that name the file but not yet always the fix; and the sixth
+(`--describe`). Each master's noise and trail counts are a start on the last. The rest are not built.
 
 ## Acknowledgement
 

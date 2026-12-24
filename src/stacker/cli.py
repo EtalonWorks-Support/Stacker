@@ -20,7 +20,7 @@ import json
 import sys
 import traceback
 
-from . import astrometry, combine, pipeline, settings
+from . import __version__, astrometry, combine, pipeline, settings
 
 
 _NUMBERS = {
@@ -31,10 +31,66 @@ _NUMBERS = {
     "hot_sigma": "master dark pixels this far above the median are replaced",
     "temperature_tolerance": "degrees C a light or the bias may differ from the darks",
 }
+_OTHERS = {
+    "rejection": "rejection method",
+    "mask_trails": "leave the satellite trails found in each frame out of the combine",
+    "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
+}
+# one exit status for each kind of failure, so a caller can act without reading the message
+_EXITS = {
+    "ok": (0, "done, or a dry run that found nothing in the way"),
+    "internal": (1, "anything unforeseen, such as a damaged file or running out of memory; a traceback is on "
+                    "standard error"),
+    "usage": (2, "the command line cannot be read; usage is printed, never JSON"),
+    "inputs": (3, "the frames cannot be stacked: missing or mismatched calibration frames, too few usable lights, "
+                  "or an output that exists already"),
+    "astrometry": (4, "the star table cannot be used, or no plate solution is firmly supported"),
+    "settings": (5, "a tuning input or the --config file cannot be used"),
+    "header": (6, "a FITS header or a table column that is needed is missing"),
+    "io": (7, "a file or folder cannot be read or written"),
+}
+
+
+def _description(parser) -> dict:
+    """What a caller needs to drive the tool, as data."""
+    described = []
+    for name in settings.NAMES:
+        default = getattr(settings.Settings(), name)
+        entry = {"name": name, "flag": "--" + name.replace("_", "-"), "default": default,
+                 "help": {**_NUMBERS, **_OTHERS}[name]}
+        if name in _NUMBERS:
+            entry["type"] = "number"
+            entry["minimum" if name in settings.MAY_BE_ZERO else "exclusive_minimum"] = 0
+        else:
+            entry["type"] = "boolean" if isinstance(default, bool) else "string"
+        if name == "rejection":
+            entry["choices"] = list(combine.METHODS)
+        described.append(entry)
+    return {"version": __version__,
+            "inputs": [{"flag": a.option_strings[0], "help": a.help} for a in parser._actions if a.required],
+            "settings": described,
+            "outputs": [{"file": f"{{object}}_{{filter}}{suffix}.fits", "holds": holds, "unit": unit}
+                        for suffix, holds, unit in pipeline.OUTPUTS]
+                       + [{"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
+                           "unit": None}],
+            "mask_bits": [{"bit": bit, "header_key": key, "meaning": meaning.removeprefix("bit: ")}
+                          for bit, key, meaning in pipeline.MASK_KEYS],
+            "exit_statuses": [{"code": code, "status": status, "meaning": meaning}
+                              for code, (status, meaning) in _EXITS.items()]}
+
+
+class _Describe(argparse.Action):
+    """``--describe``: print the interface as JSON and stop, as ``--help`` does, with no other argument needed."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        print(json.dumps(_description(parser), indent=2))
+        parser.exit()
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="psf-stack", description=__doc__.split(": ", 1)[1])
+    parser.add_argument("--describe", action=_Describe, nargs=0,
+                        help="print the inputs, settings, outputs and exit statuses as JSON and stop")
     parser.add_argument("--lights", nargs="+", required=True, help="folders or files of light frames")
     parser.add_argument("--object", required=True, help="the OBJECT header of the lights to stack")
     parser.add_argument("--flats", nargs="+", required=True, help="folders or files of flat frames")
@@ -48,11 +104,10 @@ def main(argv=None) -> int:
                         help="make the checks a run makes and say what it would do; write nothing")
     tuning = parser.add_argument_group("tuning", "each also a key of the --config file; a flag wins over the file")
     tuning.add_argument("--config", help="JSON file of tuning inputs")
-    tuning.add_argument("--rejection", choices=combine.METHODS, help="rejection method (default noise-model)")
+    tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
-                        help="leave the satellite trails found in each frame out of the combine (default off)")
-    tuning.add_argument("--reference-filter",
-                        help="filter whose sharpest frame everything registers to (default: the one with most stars)")
+                        help=f"{_OTHERS['mask_trails']} (default off)")
+    tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():
         tuning.add_argument("--" + name.replace("_", "-"), type=float,
                             help=f"{help_text} (default {getattr(settings.Settings(), name):g})")
@@ -90,7 +145,7 @@ def _fail(args, code: str, message: str) -> int:
     print(f"psf-stack: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}, allow_nan=False))
-    return 2
+    return _EXITS[code][0]
 
 
 def _summary(report: dict, out) -> dict:

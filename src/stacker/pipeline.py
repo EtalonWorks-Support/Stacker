@@ -39,10 +39,15 @@ _WORKERS = 4
 _LIGHT_NUMBERS = ("RA", "DEC", "SCALE", "ANGLE", "EGAIN", "EXPOSURE")   # headers every light must carry
 _MATCH_PX = 2.0
 _SCALE_STARS = 200
-_MASK_KEYS = ((combine.SATURATED_BIT, "MASKSAT", "bit: saturated in a frame"),
+MASK_KEYS = ((combine.SATURATED_BIT, "MASKSAT", "bit: saturated in a frame"),
               (combine.REPAIRED_BIT, "MASKREP", "bit: repaired in most frames"),
               (combine.TRAIL_BIT, "MASKTRL", "bit: satellite trail masked in a frame"),
               (combine.NO_DATA_BIT, "MASKNONE", "bit: no frame left"))
+# what is written for each filter beside the one report: the file name's ending, what it holds and its unit
+OUTPUTS = (("", "master: linear, 0 to 1 scale, NaN where no frame covers", "adu/65535"),
+           ("_variance", "variance of the master, NaN below two frames", "(adu/65535)**2"),
+           ("_coverage", "frames surviving in each pixel", "frames"),
+           ("_mask", "bits for each pixel", None))
 _CAMERA_KEYS = ("GAIN", "OFFSET", "XBINNING", "YBINNING", "READOUTM")
 
 
@@ -318,7 +323,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings) -> _Prep
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")
     report_file = report_path(out, obj)
-    targets = [out / master_name(obj, name, kind) for name in by_filter for kind in ("", "_variance", "_coverage", "_mask")]
+    targets = [out / master_name(obj, name, kind) for name in by_filter for kind, _, _ in OUTPUTS]
     existing = [p for p in (*targets, report_file) if p.exists()]
     if existing:
         raise StackError(f"{existing[0]} exists; nothing is overwritten")
@@ -425,13 +430,12 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             result, mask, header, trail_records, trail_checks = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
             header["OBJECT"] = obj
             header.update(solution.wcs.to_header(relax=True))
-            for kind, data, unit in (("", result.image, "adu/65535"), ("_variance", result.variance, "(adu/65535)**2"),
-                                     ("_coverage", result.coverage, "frames"), ("_mask", mask, None)):
+            for (kind, _, unit), data in zip(OUTPUTS, (result.image, result.variance, result.coverage, mask)):
                 kind_header = header.copy()
                 if unit:
                     kind_header["BUNIT"] = unit
                 else:
-                    for bit, key, meaning in _MASK_KEYS:
+                    for bit, key, meaning in MASK_KEYS:
                         kind_header[key] = (bit, meaning)
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
             report["filters"][name] = {"master": str(out / master_name(obj, name)),

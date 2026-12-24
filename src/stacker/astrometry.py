@@ -46,6 +46,7 @@ _MATCH_PX = 2.0           # a detection this close to a catalogue star is that s
 _PATTERN_STARS = 30       # the brightest detections whose triangles are looked for (patterns)
 _CELLS, _PER_CELL = 5, 3  # the second try takes at most so many from each cell of a grid on the frame
 _CATALOGUE_MOST = 6000    # the brightest catalogue stars searched near the pointing: enough for any frame
+_REFITS = 12              # at most: each takes in catalogue stars the header's pointing had cut off
 # A solution is accepted on these grounds only, however it was found
 _CHANCE = 1e-9            # the probability of as many matches by chance
 _MIN_SOLVED = 20          # stars matched
@@ -191,7 +192,8 @@ def _refine(start, plane, ra, dec, every, found, guess, shape, distortion: bool)
     half = np.array([(width - 1) / 2, (height - 1) / 2])
     at = np.linalg.solve(transform[:, :2], half - transform[:, 2]) + half
     middle = SkyCoord(*guess.pixel_to_world_values(*at), unit="deg")
-    for _ in range(4):
+    used = None
+    for _ in range(_REFITS):
         x, y = found.x[index], found.y[index]
         world = SkyCoord(ra[keep] * u.deg, dec[keep] * u.deg)
         wcs = fit_wcs_from_points((x, y), world, projection="TAN", proj_point=middle)
@@ -209,6 +211,9 @@ def _refine(start, plane, ra, dec, every, found, guess, shape, distortion: bool)
         keep, index = _pairs(fx, fy, found, _MATCH_PX)
         if keep.size < _MIN_SOLVED:
             return None
+        if used is not None and np.array_equal(used, index):  # the fit has taken in every star it will
+            break
+        used = index
 
     if bent and not sip:          # the field is curved, and a solution without distortion terms is wrong somewhere
         return None

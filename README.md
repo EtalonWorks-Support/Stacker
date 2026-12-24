@@ -46,7 +46,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - Plate solving needs 20 matched stars, and takes the pointing and scale from the headers (there is no blind solving).
 - **A plate solution can be wrong in two ways**, and neither touches the pixels, only the coordinates in the header.
   - *A false match*, with catalogue stars paired to the wrong stars and the field placed somewhere else. None was seen
-    in 1,835 solutions accepted on simulated frames (at least 95% of the paired stars were the right ones in each). That
+    in 1,836 solutions accepted on simulated frames (at least 95% of the paired stars were the right ones in each). That
     is a measurement, not a guarantee.
   - *A right match placed less precisely than hoped.* The mark we test against is 0.2 pixel in the median and 1 pixel
     anywhere. With detection noise like that of real frames (0.4 pixel), some solutions miss it, mostly because few or
@@ -55,7 +55,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
     | Simulated frames | outside the mark | their typical error over the frame: median; largest point | of these, warned |
     | :-- | --: | :-- | --: |
-    | ordinary | 49 of 824 (6%) | 0.23; 0.5 pixel (worst 0.7) | 84% |
+    | ordinary | 49 of 825 (6%) | 0.23; 0.5 pixel (worst 0.7) | 84% |
     | stars only in the middle | 74 of 458 (16%) | 0.24; 0.5 pixel (worst 0.9) | 50% |
     | lens distortion, up to 20 pixels at the corners | 56 of 553 (10%) | 0.26; 1.1 pixel (worst 4.0) | 41% |
 

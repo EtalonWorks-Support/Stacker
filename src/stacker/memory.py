@@ -18,13 +18,16 @@ _PROGRAM = 0.6e9  # the interpreter and libraries of the main process
 _STRIP = 4 * 258  # bytes a pixel of one strip of one frame takes, per pixel of the frame's width
 
 
-def peak_bytes(width: int, height: int, *, lights: int, calibration: int, rejection: str = "noise-model") -> int:
+def peak_bytes(width: int, height: int, *, lights: int, calibration: int, rejection: str = "noise-model",
+               drizzle: float = 0) -> int:
     """The most memory a run holds at once, not counting files mapped from disk, which the system can drop and read
     again. ``lights`` is the number in the filter with the most and ``calibration`` the number of frames in the largest
-    set of bias, dark or flat frames. The coefficients were fitted to measured runs."""
+    set of bias, dark or flat frames; ``drizzle`` is the scale of a drizzled master, 0 for none. The coefficients were
+    fitted to measured runs."""
     pixels, strip = width * height, width * _STRIP
     workers = _PROGRAM + 4 * 25 * pixels                  # four frames calibrated at once
     masters = _PROGRAM + calibration * (2 * pixels + 3 * strip)   # the raw stack and its clipped mean
     copies = 11 if rejection == "winsorized" else 7        # of the strip of every frame held at once
     combined = 1.0e9 + lights * (3 * pixels + copies * strip)  # and the sky meshes and coverage flags
-    return int(max(workers, masters, combined))
+    finer = 1.0e9 + pixels * (60 + 8 * drizzle ** 2) if drizzle else 0   # a frame's pixel map, and the finer grid
+    return int(max(workers, masters, combined, finer))

@@ -80,6 +80,18 @@ def choose_pixfrac(scale: float, moves, shape, weights):
     return pixfrac, scatter
 
 
+def uneven(weight) -> str | None:
+    """A warning when the weight of a drizzled master, over the middle half of it, scatters past the limit."""
+    h, w = weight.shape
+    middle = weight[h // 4:h - h // 4, w // 4:w - w // 4]
+    median = float(np.median(middle))
+    scatter = float(middle.std()) / median if median > 0 else float("inf")
+    if scatter <= _SCATTER:
+        return None
+    return (f"the finer grid is covered unevenly (weight scatter {scatter:.2f}, limit {_SCATTER:g}): "
+            "use a smaller scale or a larger drop size")
+
+
 def _dither_covered(scale: float, moves, shape) -> float:
     """The part of the sub-pixel cells, ``ceil(scale)`` to a side, in which some frame's pixel grid sits."""
     n = int(np.ceil(scale))

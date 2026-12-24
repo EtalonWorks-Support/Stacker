@@ -86,9 +86,9 @@ def _description(parser) -> dict:
                        + [{"file": "{object}_{filter}_autocrop.fits", "unit": pipeline.OUTPUTS[0][2],
                            "holds": "with --autocrop: the master cut to the covered rectangle, the same for every filter"},
                           {"file": "{object}_{filter}_drizzle.fits", "unit": pipeline.OUTPUTS[0][2],
-                           "holds": "with --drizzle: the master on a finer grid"},
+                           "holds": "with --drizzle: the master on a finer grid (auto: only where advised)"},
                           {"file": "{object}_{filter}_drizzle_weight.fits", "unit": None,
-                           "holds": "with --drizzle: the weight of each of its pixels"},
+                           "holds": "with --drizzle: the weight of each of its pixels (auto: only where advised)"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "

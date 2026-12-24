@@ -212,11 +212,13 @@ With `drizzle`, each filter also gets `{object}_{filter}_drizzle.fits` on a fine
 own pixels (with the [drizzle](https://github.com/spacetelescope/drizzle) library), and `_drizzle_weight.fits`, how
 much data reached each output pixel. Pixels keep the level of the input's (surface brightness), so a star's summed flux
 is `scale²` times as large. Hot pixels, rejected pixels and masked trails are left out. `--drizzle 2` (any scale 1 to 3)
-asks for one; `--drizzle auto` follows the advice below. `--drizzle-pixfrac` sets the drop size; at 0 the smallest of
-0.6 to 1 that leaves the weight even enough is chosen.
+asks for one; `--drizzle auto` follows the advice below and writes
+none where that is scale 1 (a dry run lists the files all the same). `--drizzle-pixfrac` sets the drop size; at 0 the smallest of
+0.6 to 1 that leaves the weight even enough is chosen, or 1 if none does. A drizzled master whose weight is uneven is
+written with a warning, on screen and in the report.
 
 Every run's report gives `drizzle_advice` per filter, whether or not you drizzle: scale 1 when stars are 3 px wide or
-more, with fewer than 15 frames, or when the frames are not dithered by sub-pixel amounts; else 1.5, or 2 for stars
+more, with fewer than 15 frames, when the frames are not dithered by sub-pixel amounts, or cover the finer grid too unevenly; else 1.5, or 2 for stars
 narrower than 2 px. **Expect a small gain.** On simulated stars 1.5 px wide in 30 dithered frames, 2x drizzle gave
 1.75 px against 1.78 px for the ordinary master and 1.90 px for drizzle at scale 1. The mark set beforehand (at most
 0.9 times scale 1) was missed, at 0.92. Flux and sky level were kept.

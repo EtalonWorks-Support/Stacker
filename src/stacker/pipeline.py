@@ -423,6 +423,11 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     calibration = max(len(found.bias), *(len(v) for v in found.darks.values()),
                       *(len(v) for by_night in found.flats.values() for v in by_night.values()))
     counts = [len(members) for members in found.lights.values()]
+    finer = {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
+    # every calibrated light, the registered frames of the filter with the most, and the flats
+    frames_on_disk = sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())
+    if finer:  # its calibrated frames stay for the drizzle, with their rejection maps and each filter's finer master
+        frames_on_disk += max(counts) * 1.25 + 2 * finer ** 2 * len(counts)
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
                                "flats": sum(len(v) for v in found.flats[name].values()),
@@ -432,11 +437,9 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
             "excluded": found.excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
-            # every calibrated light, the registered frames of the filter with the most, and the flats
-            "temporary_disk_bytes": (sum(counts) + max(counts) * (1 if settings.drizzle == "off" else 2)
-                                     + sum(len(v) for v in found.flats.values())) * frame_bytes,
+            "temporary_disk_bytes": int(frames_on_disk * frame_bytes),
             "peak_memory_bytes": memory.peak_bytes(width, height, lights=max(counts), calibration=calibration,
-                                                   rejection=settings.rejection)}
+                                                   rejection=settings.rejection, drizzle=finer)}
 
 
 def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
@@ -556,6 +559,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 fits.writeto(temporary / master_name(obj, name, "_drizzle_weight"), weight, big)
                 report["filters"][name]["drizzle"] = {"scale": scale, "pixfrac": pixfrac,
                                                      "master": str(out / master_name(obj, name, "_drizzle"))}
+                if warning := drizzle.uneven(weight):
+                    print(f"psf-stack: warning: {name} drizzle: {warning}", file=sys.stderr, flush=True)
+                    report["filters"][name]["drizzle"]["warning"] = warning
             print(f"{name}: {len(registered)} of {len(members)} frames, "
                   f"{100 * float(result.rejected.mean()):.2f}% of pixels rejected", flush=True)
             if trail_checks:
@@ -573,8 +579,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
         (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
         for target in (*targets, report_file):
-            if (temporary / target.name).exists():  # auto drizzle writes none where it advises against it
-                os.replace(temporary / target.name, target)
+            if "_drizzle" in target.name and not (temporary / target.name).exists():
+                continue  # auto drizzle writes none where it advises against it
+            os.replace(temporary / target.name, target)
     return report
 
 

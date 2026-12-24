@@ -170,12 +170,18 @@ the report records the values used.
 | `protect_radius_fwhm` | `--protect-radius-fwhm` | 2 | `noise-model`: radius protected around such a star, in FWHM |
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
+| `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
 
 ```json
 {"rejection": "noise-model", "signal_term": 0.25}
 ```
 
 A run first prints each setting's current value beside its default.
+
+A frame's weight is `1 / noise²`, from its sky noise on the common flux scale, which gives the deepest master. With
+`sharpness` above 0 it is also multiplied by `(best width / width)^(2 × sharpness)`, where width is the frame's median
+star width: at 1 the weight is in proportion to `1 / (noise × width)²`, which favours a sharper master over a deeper one.
+The report gives each frame's weight and star width, and the master's header the factor (`SHARPWT`).
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.

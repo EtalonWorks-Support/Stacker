@@ -178,13 +178,13 @@ def _register(frame: _Frame, reference: _Frame) -> register.Transform:
                           angle_hint=_angle_difference(reference.raw.header, frame.raw.header))
 
 
-def _flux_by_reference_star(frame: _Frame, transform, reference: _Frame) -> np.ndarray:
-    """The frame's flux of each reference star, NaN where the frame does not show it."""
+def _by_reference_star(frame: _Frame, transform, reference: _Frame, measure: str) -> np.ndarray:
+    """The frame's ``measure`` (``flux`` or ``fwhm``) of each reference star, NaN where the frame does not show it."""
     x, y = transform.apply(reference.stars.x, reference.stars.y)
     out = np.full(x.shape, np.nan)
     if len(frame.stars.x):
         index, distance = register._nearest(x, y, frame.stars.x, frame.stars.y)
-        out[distance < _MATCH_PX] = frame.stars.flux[index[distance < _MATCH_PX]]
+        out[distance < _MATCH_PX] = getattr(frame.stars, measure)[index[distance < _MATCH_PX]]
     return out
 
 
@@ -483,7 +483,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
-            result, mask, header, trail_records, trail_checks = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            result, mask, header, trail_records, trail_checks, sharpness = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
             header["OBJECT"] = obj
             header.update(solution.wcs.to_header(relax=True))
             for (kind, _, unit), data in zip(OUTPUTS, (result.image, result.variance, result.coverage, mask)):
@@ -496,8 +496,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 fits.writeto(temporary / master_name(obj, name, kind), data, kind_header)
             report["filters"][name] = {"master": str(out / master_name(obj, name)),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
-                {"file": str(frame.raw.path), "weight": float(w), "rejected_fraction": float(r), "trails": found_here}
-                for (frame, _), w, r, found_here in zip(registered, result.weights, result.rejected, trail_records)],
+                {"file": str(frame.raw.path), "weight": float(w), **width, "rejected_fraction": float(r), "trails": found_here}
+                for (frame, _), w, width, r, found_here in zip(registered, result.weights, sharpness, result.rejected,
+                                                              trail_records)],
                 "trail_check": trail_checks,
                 "trail_pixels_without_data": int(np.count_nonzero((mask & combine.TRAIL_BIT > 0) & (result.coverage == 0)))}
             print(f"{name}: {len(registered)} of {len(members)} frames, "
@@ -517,8 +518,12 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
 def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings):
     """Normalise one filter's registered frames to its best frame, then reject and combine them."""
     anchor_frame = _best([frame for frame, _ in registered])
-    fluxes = [_flux_by_reference_star(frame, transform, reference) for frame, transform in registered]
-    anchor = fluxes[next(i for i, (frame, _) in enumerate(registered) if frame is anchor_frame)]
+    fluxes = [_by_reference_star(frame, transform, reference, "flux") for frame, transform in registered]
+    at_anchor = next(i for i, (frame, _) in enumerate(registered) if frame is anchor_frame)
+    anchor = fluxes[at_anchor]
+    # each frame's star width over the anchor's, from the same bright stars as the flux
+    widths = [_by_reference_star(frame, transform, reference, "fwhm") for frame, transform in registered]
+    relative = [_scale(width, widths[at_anchor]) for width in widths]
     scales, offsets = [], []
     for (frame, _), flux in zip(registered, fluxes):
         scale = _scale(anchor, flux)
@@ -552,7 +557,8 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
     result = combine.combine(np.load(stack_path, mmap_mode="r"), scales=scales, offsets=offsets,
                              sigmas=sigmas,
                              gain=gain, sky=sky, protect=protect, rejection=settings.rejection,
-                             reject_sigma=settings.reject_sigma, signal_term=settings.signal_term)
+                             reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
+                             widths=relative, sharpness=settings.sharpness)
     covered = np.isfinite(np.load(stack_path, mmap_mode="r"))
     mask = combine.pixel_mask(np.load(flags_path, mmap_mode="r"), covered, result.coverage)
     stack_path.unlink()
@@ -565,8 +571,10 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
     header["NCOMBINE"] = (max(int(math.floor(result.n_effective + 1e-6)), 1), "effective number of frames")
     header["TOTALEXP"] = (header["EXPOSURE"] * len(registered), "[s] summed exposure of the frames combined")
     header["SWCREATE"] = f"psf-stack {__version__}"
+    header["SHARPWT"] = (settings.sharpness, "sharpness factor of the frame weights")
     records = [[_trail_record(t, transform) for t in frame_trails]
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
-    return result, mask, header, records, checks
+    sharpness = [{"relative_fwhm": w, "fwhm_px": w * float(np.median(anchor_frame.stars.fwhm))} for w in relative]
+    return result, mask, header, records, checks, sharpness

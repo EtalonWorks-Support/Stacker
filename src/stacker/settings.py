@@ -37,10 +37,12 @@ class Settings:
     temperature_tolerance: float = calibrate.TEMPERATURE_TOLERANCE
     mask_trails: bool = False
     reference_filter: str | None = None  # None: the filter that shows the most stars
+    sharpness: float = combine.SHARPNESS
 
 
 NAMES = tuple(f.name for f in fields(Settings))
-MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance")
+MAY_BE_ZERO = ("signal_term", "protect_peak_sigma", "protect_radius_fwhm", "temperature_tolerance", "sharpness")
+AT_MOST = {"sharpness": 1}
 
 
 def _checked(name: str, value):
@@ -60,6 +62,8 @@ def _checked(name: str, value):
     if not number or value < 0 or (value == 0 and name not in MAY_BE_ZERO):
         kind = "zero or more" if name in MAY_BE_ZERO else "above zero"
         raise SettingsError(f"{name} must be a number {kind}, not {value!r}")
+    if value > AT_MOST.get(name, math.inf):
+        raise SettingsError(f"{name} must be at most {AT_MOST[name]}, not {value!r}")
     return float(value)
 
 

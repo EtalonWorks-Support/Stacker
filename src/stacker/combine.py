@@ -25,6 +25,7 @@ REJECT_SIGMA = 4.0
 SIGNAL_TERM = 0.5
 PROTECT_PEAK_SIGMA = 50.0
 PROTECT_RADIUS_FWHM = 2.0
+SHARPNESS = 0.0
 _STRIP_ROWS = 256
 SATURATED_BIT, REPAIRED_BIT, TRAIL_BIT, NO_DATA_BIT = 1, 2, 4, 8  # of the pixel mask
 METHODS = ("noise-model", "winsorized", "none")  # the first is the default
@@ -65,7 +66,8 @@ def protection_mask(found, shape, peak_sigma: float = PROTECT_PEAK_SIGMA,
 
 
 def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray, rejection: str = METHODS[0],
-            reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int = _STRIP_ROWS, sky=None):
+            reject_sigma: float = REJECT_SIGMA, signal_term: float = SIGNAL_TERM, rows_per_strip: int = _STRIP_ROWS, sky=None,
+            widths=None, sharpness: float = SHARPNESS):
     """The weighted mean of ``scales[i] * stack[i] + offsets[i]`` over the pixels that survive rejection.
 
     ``stack`` is (N, H, W), NaN where a frame does not cover; it may be a memory map. ``sigmas`` are the frames' sky
@@ -78,6 +80,10 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
       and ``protect`` take no part.
     - ``none``: every covering frame is kept.
 
+    Frames are weighted by the inverse of their sky noise squared. ``sharpness`` from 0 to 1 also weighs each by
+    ``widths`` (each frame's star width, in any one unit) to the power ``-2 * sharpness``; at 1 that is the usual
+    ``1 / (noise * width)**2``.
+
     For the rejection test only, each frame's sky is first levelled to the frames' median on a coarse mesh; ``sky`` is
     that pair of meshes from :func:`sky_meshes`, measured from ``stack`` when not given."""
     n, height, width = stack.shape
@@ -85,6 +91,9 @@ def combine(stack, *, scales, offsets, sigmas, gain: float, protect: np.ndarray,
     offsets = np.asarray(offsets, np.float32)
     sky_sigma = np.asarray(sigmas, np.float32) * scales
     weight = 1.0 / sky_sigma.astype(np.float64) ** 2
+    if sharpness and widths is not None:
+        widths = np.asarray(widths, np.float64)
+        weight *= (widths / widths.min()) ** (-2 * sharpness)
     weight = (weight / weight.sum()).astype(np.float32)
 
     meshes, reference = sky or sky_meshes(stack, scales, offsets, rows_per_strip)

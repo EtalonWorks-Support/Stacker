@@ -30,6 +30,7 @@ _NUMBERS = {
     "protect_radius_fwhm": "noise-model: radius protected around such a star, in FWHM",
     "hot_sigma": "master dark pixels this far above the median are replaced",
     "temperature_tolerance": "degrees C a light or the bias may differ from the darks",
+    "sharpness": "0 to 1: how much narrower stars raise a frame's weight (0: noise alone)",
 }
 _OTHERS = {
     "rejection": "rejection method",
@@ -61,6 +62,8 @@ def _description(parser) -> dict:
         if name in _NUMBERS:
             entry["type"] = "number"
             entry["minimum" if name in settings.MAY_BE_ZERO else "exclusive_minimum"] = 0
+            if name in settings.AT_MOST:
+                entry["maximum"] = settings.AT_MOST[name]
         else:
             entry["type"] = "boolean" if isinstance(default, bool) else "string"
         if name == "rejection":

@@ -173,6 +173,7 @@ the report records the values used.
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
+| `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
 
 ```json
 {"rejection": "noise-model", "signal_term": 0.25}
@@ -184,6 +185,11 @@ A frame's weight is `1 / noise²`, from its sky noise on the common flux scale, 
 `sharpness` above 0 it is also multiplied by `(best width / width)^(2 × sharpness)`, where width is the frame's star
 width measured on bright stars it shares with the filter's best frame: at 1 the weight is in proportion to `1 / (noise × width)²`, which favours a sharper master over a deeper one.
 The report gives each frame's weight and star width, and the master's header the factor (`SHARPWT`).
+
+Registered frames leave uneven edges, with `NaN` where no frame has data. With `autocrop`, each filter also gets
+`{object}_{filter}_autocrop.fits`: the largest upright rectangle that at least half the frames of every filter cover, the
+same one for all filters, with the sky coordinates moved to match and `CROPX0`, `CROPY0` saying where it starts. The full
+master, and its variance, coverage and mask, are written as before.
 
 `winsorized` takes each pixel's spread from its own frames, so it uses no signal term, star protection or growth. On the
 data tested so far it misses quality marks that `noise-model` passes, so `noise-model` is the one to use.

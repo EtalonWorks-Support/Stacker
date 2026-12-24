@@ -35,6 +35,7 @@ _NUMBERS = {
 _OTHERS = {
     "rejection": "rejection method",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
+    "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
 # one exit status for each kind of failure, so a caller can act without reading the message
@@ -76,7 +77,9 @@ def _description(parser) -> dict:
             "settings": described,
             "outputs": [{"file": f"{{object}}_{{filter}}{suffix}.fits", "holds": holds, "unit": unit}
                         for suffix, holds, unit in pipeline.OUTPUTS]
-                       + [{"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
+                       + [{"file": "{object}_{filter}_autocrop.fits", "unit": pipeline.OUTPUTS[0][2],
+                           "holds": "with --autocrop: the master cut to the covered rectangle, the same for every filter"},
+                          {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
                            "unit": None}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
                             "and '-' becomes '_'; a frame with no filter name gives NoFilter",
@@ -115,6 +118,7 @@ def main(argv=None) -> int:
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
                         help=f"{_OTHERS['mask_trails']} (default off)")
+    tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--reference-filter", help=_OTHERS["reference_filter"])
     for name, help_text in _NUMBERS.items():
         tuning.add_argument("--" + name.replace("_", "-"), type=float,

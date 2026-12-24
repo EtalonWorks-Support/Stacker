@@ -38,6 +38,7 @@ class Settings:
     mask_trails: bool = False
     reference_filter: str | None = None  # None: the filter that shows the most stars
     sharpness: float = combine.SHARPNESS
+    autocrop: bool = False
 
 
 NAMES = tuple(f.name for f in fields(Settings))
@@ -50,9 +51,9 @@ def _checked(name: str, value):
         if value not in combine.METHODS:
             raise SettingsError(f"rejection must be one of {', '.join(combine.METHODS)}, not {value!r}")
         return value
-    if name == "mask_trails":
+    if name in ("mask_trails", "autocrop"):
         if not isinstance(value, bool):
-            raise SettingsError(f"mask_trails must be true or false, not {value!r}")
+            raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value
     if name == "reference_filter":
         if value is not None and not isinstance(value, str):

@@ -30,7 +30,7 @@ import numpy as np
 from astropy.io import fits
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, frames, memory, register, stars, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, frames, memory, register, stars, trails
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
@@ -364,7 +364,8 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")
     report_file = report_path(out, obj)
-    targets = [out / master_name(obj, name, kind) for name in by_filter for kind, _, _ in OUTPUTS]
+    kinds = [kind for kind, _, _ in OUTPUTS] + (["_autocrop"] if settings.autocrop else [])
+    targets = [out / master_name(obj, name, kind) for name in by_filter for kind in kinds]
     existing = [p for p in (*targets, report_file) if p.exists()]
     if existing:
         raise StackError(f"{existing[0]} exists; nothing is overwritten")
@@ -470,6 +471,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         if keep is not None:
             report["calibration_cache"] = {"built": kept.built, "reused": kept.reused}
 
+        keep_rectangle = np.ones(shape, bool)
         # the reference filter first: its calibrated frames are on disk already
         for name in sorted(by_filter, key=lambda n: n != reference_filter):
             members = first if name == reference_filter else calibrated_frames(name)
@@ -483,7 +485,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
-            result, mask, header, trail_records, trail_checks, sharpness = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            result, mask, header, trail_records, trail_checks, sharpness, half_covered = _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings)
+            keep_rectangle &= half_covered
             header["OBJECT"] = obj
             header.update(solution.wcs.to_header(relax=True))
             for (kind, _, unit), data in zip(OUTPUTS, (result.image, result.variance, result.coverage, mask)):
@@ -508,11 +511,39 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 print(f"{name}: {len(trail_checks)} trail{'s' * (len(trail_checks) > 1)} found, "
                       f"{'masked' if settings.mask_trails else 'not masked'}; "
                       f"{passed} of {len(trail_checks)} pass the check on the master", flush=True)
+        if settings.autocrop:
+            try:
+                report["autocrop"] = _write_cropped(temporary, obj, by_filter, keep_rectangle)
+            except ValueError as error:
+                raise StackError(f"autocrop: {error}") from error
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
         (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
         for target in (*targets, report_file):
             os.replace(temporary / target.name, target)
     return report
+
+
+def _half_covered(stack, rows_per_strip: int = 256) -> np.ndarray:
+    """Where at least half of the registered frames have data."""
+    count = np.zeros(stack.shape[1:], np.int32)
+    for y in range(0, stack.shape[1], rows_per_strip):
+        count[y:y + rows_per_strip] = np.isfinite(stack[:, y:y + rows_per_strip]).sum(axis=0)
+    return 2 * count >= len(stack)
+
+
+def _write_cropped(temporary: Path, obj: str, names, keep: np.ndarray) -> dict:
+    """Each master cut to the one rectangle of ``keep``; where that is, in the full master's pixels."""
+    rows, columns = crop.largest_rectangle(keep)
+    for name in names:
+        with fits.open(temporary / master_name(obj, name)) as full:
+            header, data = full[0].header.copy(), full[0].data[rows, columns]
+            header["CRPIX1"] -= columns.start
+            header["CRPIX2"] -= rows.start
+            header["CROPX0"] = (columns.start, "first column of the full master kept here")
+            header["CROPY0"] = (rows.start, "first row of the full master kept here")
+            fits.writeto(temporary / master_name(obj, name, "_autocrop"), data, header)
+    return {"x0": columns.start, "y0": rows.start, "width": columns.stop - columns.start,
+            "height": rows.stop - rows.start}
 
 
 def _stack_filter(registered, reference, name, temporary, shape, protect, pool, settings):
@@ -539,6 +570,7 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
     np.lib.format.open_memmap(flags_path, "w+", np.uint8, (len(registered), *shape)).flush()
     list(pool.map(partial(_warp_one, stack_path=str(stack_path), flags_path=str(flags_path),
                           hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape), jobs))
+    half_covered = _half_covered(np.load(stack_path, mmap_mode="r"))  # before anything is masked
 
     egain = float(anchor_frame.raw.header["EGAIN"])
     sigmas, gain = [frame.stars.sigma for frame, _ in registered], egain * frames.FULL_SCALE
@@ -577,4 +609,4 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}
               for (frame, _), frame_trails in zip(registered, found) for k, trail in enumerate(frame_trails)]
     sharpness = [{"relative_fwhm": w, "fwhm_px": w * float(np.median(anchor_frame.stars.fwhm))} for w in relative]
-    return result, mask, header, records, checks, sharpness
+    return result, mask, header, records, checks, sharpness, half_covered

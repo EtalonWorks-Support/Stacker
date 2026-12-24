@@ -266,8 +266,8 @@ for you or your agent to judge. The tool does not say what an item is. Each has:
 - size, length, elongation, angle, brightness, significance and likeness to a star;
 - the distance to the nearest star of the field, `near_star` (within three star widths: seeing changes show there too)
   and whether it touches the edge of the data (its length is then only the part seen);
-- `lineup`: other frames' items that sit where one object at a steady rate would be, with the rate and direction (three
-  frames or more);
+- `lineup`: items of other frames of the same filter that sit where one object at a steady rate would be, with the rate and direction (three
+  frames or more; only each filter's 300 strongest items away from stars are tried, and the list says how many were not);
 - `in_stack`: `yes`, `no` or `partly`, whether its pixels are in the master.
 
 **Rejection takes most of a moving object out of the master.** A streak shorter than the limit, away from stars and

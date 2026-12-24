@@ -28,7 +28,7 @@ _SHARP_PEAK = 5.0       # sigma a pixel needs before the detection can be called
 _NEAR = 3.0             # star widths from a bright star within which a detection is marked as near it
 _STREAK = 2.0           # star widths of length, and this elongation, make a detection a short trail
 _ELONGATED = 2.0
-_LINKED = 300           # the strongest detections that are tried for a line-up
+LINKED = 300           # the strongest detections that are tried for a line-up
 _MOVES = 1.0            # star widths apart two detections must be to count as motion
 CATEGORIES = ("satellite_trail", "sensor", "cosmic_ray")
 
@@ -143,7 +143,7 @@ def line_up(frames: list[list[Detection]], times, fwhm: float) -> list[list[tupl
     """Detections of three or more frames that sit where one object moving at a steady rate would be. ``times`` are the
     frames' in minutes. Returns each group as ``(frame, detection)`` pairs; only the strongest detections are tried."""
     tried = sorted(((i, d) for i, found in enumerate(frames) for d in found if d.category is None and not d.near_star),
-                   key=lambda t: -t[1].significance)[:_LINKED]
+                   key=lambda t: -t[1].significance)[:LINKED]
     by_frame = [[d for i, d in tried if i == k] for k in range(len(frames))]
     places = [np.array([(d.x, d.y) for d in found], float).reshape(-1, 2) for found in by_frame]
     tolerance = max(3.0, fwhm)

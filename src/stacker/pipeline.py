@@ -446,8 +446,12 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     finer = {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
     # every calibrated light, the registered frames of the filter with the most, and the flats
     frames_on_disk = sum(counts) + max(counts) + sum(len(v) for v in found.flats.values())
-    if finer:  # its calibrated frames stay for the drizzle, with their rejection maps and each filter's finer master
-        frames_on_disk += max(counts) * 1.25 + 2 * finer ** 2 * len(counts)
+    if finer:  # its calibrated frames stay for the drizzle, and each filter's finer master
+        frames_on_disk += max(counts) + 2 * finer ** 2 * len(counts)
+    if settings.flag_outliers:  # the count of frames at each pixel, and what rejection is to leave in
+        frames_on_disk += max(counts) * 0.25 + 0.5
+    if finer or settings.flag_outliers:  # what rejection took from each frame
+        frames_on_disk += max(counts) * 0.25
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
                                "flats": sum(len(v) for v in found.flats[name].values()),
@@ -533,7 +537,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             report["calibration_cache"] = {"built": kept.built, "reused": kept.reused}
 
         keep_rectangle = np.ones(shape, bool)
-        flagged, set_aside, not_found = [], dict.fromkeys(outliers.CATEGORIES, 0), []
+        flagged, set_aside, not_found, untried = [], dict.fromkeys(outliers.CATEGORIES, 0), [], 0
         scale = float(reference.raw.header["SCALE"])
         print(f"min_trail_length {settings.min_trail_length:g} arcsec = {settings.min_trail_length / scale:.0f} px",
               flush=True)
@@ -582,6 +586,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 items = _outlier_items(name, listed, registered, solution.wcs)
                 flagged.extend(items)
                 not_found.extend(listed.not_found)
+                untried += max(sum(not t["near_star"] for t in items) - outliers.LINKED, 0)
                 counts = {c: sum(d.category == c for found_on in listed.frames for d in found_on)
                           for c in outliers.CATEGORIES}
                 set_aside = {c: set_aside[c] + counts[c] for c in set_aside}
@@ -591,15 +596,15 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 print(f"{name}: {len(items)} outliers flagged "
                       f"({report['filters'][name]['outliers']['near_star']} near stars)", flush=True)
             if finer is not None:
-                scale, pixfrac, image, weight = finer
-                big = drizzle.scaled_header(header, scale)
-                big["DRZSCALE"] = (scale, "output pixels per input pixel, each way")
+                finer_scale, pixfrac, image, weight = finer
+                big = drizzle.scaled_header(header, finer_scale)
+                big["DRZSCALE"] = (finer_scale, "output pixels per input pixel, each way")
                 big["DRZPIXF"] = (pixfrac, "drizzle drop size")
                 big["BUNIT"] = OUTPUTS[0][2]
                 fits.writeto(temporary / master_name(obj, name, "_drizzle"), image, big)
                 del big["BUNIT"]
                 fits.writeto(temporary / master_name(obj, name, "_drizzle_weight"), weight, big)
-                report["filters"][name]["drizzle"] = {"scale": scale, "pixfrac": pixfrac,
+                report["filters"][name]["drizzle"] = {"scale": finer_scale, "pixfrac": pixfrac,
                                                      "master": str(out / master_name(obj, name, "_drizzle"))}
                 if warning := drizzle.uneven(weight):
                     print(f"psf-stack: warning: {name} drizzle: {warning}", file=sys.stderr, flush=True)
@@ -619,7 +624,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                        "min_trail_length_arcsec": settings.min_trail_length,
                        "min_trail_length_px": round(settings.min_trail_length / scale, 1),
                        "total": len(flagged), "near_star": sum(t["near_star"] for t in flagged),
-                       "set_aside": set_aside, "not_found": not_found, "items": flagged}
+                       "set_aside": set_aside, "not_found": not_found, "lineup_limit": outliers.LINKED,
+                       "not_tried_for_lineup": untried, "items": flagged}
             (temporary / outliers_path(out, obj).name).write_text(json.dumps(listing, indent=1) + "\n")
             report["outliers"] = {"file": str(outliers_path(out, obj)), "strongest": flagged[:5],
                                   **{k: listing[k] for k in ("total", "near_star", "set_aside", "not_found")}}
@@ -838,7 +844,8 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
         flags = np.load(flags_path, mmap_mode="r")
         for i, ((frame, _), items) in enumerate(zip(registered, detections)):
             outliers.classify(items, long_trails=found[i], repaired=flags[i] & combine.REPAIRED_BIT > 0, fwhm=fwhm,
-                              min_length=min_length, stars_x=static.x, stars_y=static.y, shape=shape)
+                              min_length=min_length, shape=shape, stars_x=np.concatenate([static.x, static.saturated_x]),
+                              stars_y=np.concatenate([static.y, static.saturated_y]))
         del flags
         groups = outliers.line_up(detections, [_minutes(f.raw.header) for f, _ in registered], fwhm)
         listed = _Listed(detections, groups, [order[f.raw.path] for f, _ in registered], fwhm)
@@ -875,6 +882,8 @@ def _stack_filter(registered, reference, name, temporary, shape, protect, pool, 
                              reject_sigma=settings.reject_sigma, signal_term=settings.signal_term,
                              widths=relative, sharpness=settings.sharpness, spare=spare)
     if listed:
+        for i, item in chosen["remove"]:  # out of the drizzle as well
+            rejected[i][item.pixels(shape)] = True
         stack = np.load(stack_path, mmap_mode="r")
         for i, items in enumerate(detections):
             for item in items:

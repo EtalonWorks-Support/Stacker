@@ -185,7 +185,7 @@ exit status says which kind it was, with or without `--json`:
 | 3 | `inputs` | the frames cannot be stacked: missing or mismatched calibration frames, too few usable lights, or an output that exists already |
 | 4 | `astrometry` | the star table cannot be used, or no plate solution is firmly supported |
 | 5 | `settings` | a tuning input or the `--config` file cannot be used |
-| 6 | `header` | a FITS header or a table column that is needed is missing |
+| 6 | `header` | a FITS header that is needed is missing |
 | 7 | `io` | a file or folder cannot be read or written, or is not a FITS file |
 
 A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say

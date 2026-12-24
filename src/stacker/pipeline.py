@@ -215,6 +215,20 @@ def _need(found, *keys) -> None:
                 raise HeaderError(f"{frame.path}: no {key} header")
 
 
+def _exposures(found) -> None:
+    """Refuse a frame without an exposure that is a number."""
+    _need(found, "EXPOSURE")
+    for frame in found:
+        _number(frame, "EXPOSURE")
+
+
+def _number(frame, key) -> None:
+    try:
+        float(frame.header[key])
+    except ValueError:
+        raise StackError(f"{frame.path}: {key} is not a number: {frame.header[key]!r}") from None
+
+
 def _check_size(found) -> None:
     """Refuse frames that are not all of the first one's size."""
     sizes = [(f, (f.header.get("NAXIS1"), f.header.get("NAXIS2"))) for f in found]
@@ -280,10 +294,10 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
-    _need(science, "EXPOSURE")
+    _exposures(science)
     wanted = {float(f.header["EXPOSURE"]) for f in science}
     all_darks = frames.scan(darks, imagetyp="DARK")
-    _need(all_darks, "EXPOSURE")
+    _exposures(all_darks)
     dark_frames = [f for f in all_darks if float(f.header["EXPOSURE"]) in wanted]
     missing = sorted(wanted - {float(f.header["EXPOSURE"]) for f in dark_frames})
     if missing:
@@ -345,10 +359,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     for frame in (f for members in by_filter.values() for f in members):
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
         for key in _LIGHT_NUMBERS:
-            try:
-                float(frame.header[key])
-            except ValueError:
-                raise StackError(f"{frame.path}: {key} is not a number: {frame.header[key]!r}") from None
+            _number(frame, key)
     if settings.reference_filter is not None and settings.reference_filter not in by_filter:
         raise StackError(f"no lights in the reference filter {settings.reference_filter!r}: "
                          f"there are {', '.join(by_filter)}")

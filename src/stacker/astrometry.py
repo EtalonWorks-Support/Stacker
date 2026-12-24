@@ -85,6 +85,8 @@ def is_sorted_table(path) -> bool:
         return catalogue.band_of(path) is not None
     except catalogue.LayoutError as error:
         raise AstrometryError(str(error)) from error
+    except OSError as error:
+        raise OSError(f"{path}: {error}") from error
 
 
 def read_table(path, near=None) -> Table:
@@ -95,7 +97,7 @@ def read_table(path, near=None) -> Table:
         return catalogue.read_cone(path, *near)
     try:
         return Table.read(path, format="ascii.ipac") if str(path).lower().endswith(".tbl") else Table.read(path)
-    except OSError:
+    except (OSError, MemoryError):
         raise
     except Exception as error:  # Astropy's readers raise many kinds for a file that is not a table
         raise AstrometryError(f"{path}: cannot read the star table: {error}") from error

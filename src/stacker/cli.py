@@ -46,7 +46,7 @@ _EXITS = {
                   "or an output that exists already"),
     "astrometry": (4, "the star table cannot be used, or no plate solution is firmly supported"),
     "settings": (5, "a tuning input or the --config file cannot be used"),
-    "header": (6, "a FITS header or a table column that is needed is missing"),
+    "header": (6, "a FITS header that is needed is missing"),
     "io": (7, "a file or folder cannot be read or written, or is not a FITS file"),
 }
 

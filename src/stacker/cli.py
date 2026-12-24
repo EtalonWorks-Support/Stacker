@@ -41,7 +41,8 @@ _NUMBERS = {
 _OTHERS = {
     "rejection": "rejection method",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
-    "combine_flats": "one flat per filter from every night, not the nearest night's for each light",
+    "nightly_flats": "divide each light by its own night's flat (the combined flat for a night without its own), "
+                     "not by one flat per filter from every night",
     "drizzle": "also write a drizzled master: off, auto (as the report advises) or a scale from 1 to 3",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
     "filter_sharpness": "one filter's own sharpness factor, as NAME=factor (give the flag again for more)",
@@ -144,8 +145,8 @@ def main(argv=None) -> int:
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
                         help=f"{_OTHERS['mask_trails']} (default off)")
-    tuning.add_argument("--combine-flats", action="store_true", default=None,
-                        help=f"{_OTHERS['combine_flats']} (default off)")
+    tuning.add_argument("--nightly-flats", action="store_true", default=None,
+                        help=f"{_OTHERS['nightly_flats']} (default off)")
     tuning.add_argument("--drizzle", help=f"{_OTHERS['drizzle']} (default off)")
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--no-flag-outliers", dest="flag_outliers", action="store_false", default=None,

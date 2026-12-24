@@ -32,12 +32,6 @@ def night(header) -> str | None:
 
 
 def match(light_nights, flats_by_night: dict) -> dict:
-    """For each of ``light_nights``, the night of ``flats_by_night`` (night to flats) nearest to it, the earlier of two
-    equally near. A light without a night takes the first."""
-    full = sorted(n for n, flats in flats_by_night.items() if len(flats) >= _FEW) or sorted(flats_by_night)
-
-    def apart(light, flat):
-        return abs((datetime.fromisoformat(flat) - datetime.fromisoformat(light)).days)
-
-    return {light: full[0] if light is None else min(full, key=lambda flat: apart(light, flat))
-            for light in light_nights}
+    """For each of ``light_nights``, that night where it has flats of its own, else None: it takes the combined flat."""
+    own = {n for n, flats in flats_by_night.items() if len(flats) >= _FEW} or set(flats_by_night)
+    return {light: light if light in own else None for light in light_nights}

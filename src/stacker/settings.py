@@ -43,7 +43,7 @@ class Settings:
     match_star_sizes: bool = False   # choose each filter's factor to bring the star sizes together
     drizzle: str = "off"         # "off", "auto" (as advised) or a scale from 1 to 3
     drizzle_pixfrac: float = 0.0  # 0: the smallest that covers the grid evenly
-    combine_flats: bool = False  # False: each light takes its nearest night's flats
+    nightly_flats: bool = False  # True: each light takes its own night's flats, the combined flat where it has none
     min_weight: float = 0.05     # of the best frame's weight in its filter
     max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
     max_eccentricity: float = 0.0  # 0: no limit
@@ -84,7 +84,7 @@ def _checked(name: str, value):
         if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")
         return tuple(value)
-    if name in ("mask_trails", "autocrop", "combine_flats", "flag_outliers", "match_star_sizes", "keep_flagged"):
+    if name in ("mask_trails", "autocrop", "nightly_flats", "flag_outliers", "match_star_sizes", "keep_flagged"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value

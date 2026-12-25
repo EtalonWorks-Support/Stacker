@@ -16,6 +16,7 @@
 
 import json
 import math
+import re
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
@@ -25,6 +26,8 @@ from . import calibrate, combine, localnorm
 class SettingsError(ValueError):
     """A setting that cannot be used."""
 
+
+FLATS_FOR = re.compile(r"^(?:(?P<filter>[^=]+?):)?(?P<night>\d{4}-\d\d-\d\d|undated)=(?P<sets>.+)$")
 
 @dataclass(frozen=True)
 class Settings:
@@ -46,6 +49,7 @@ class Settings:
     drizzle: str = "off"         # "off", "auto" (as advised) or a scale from 1 to 3
     drizzle_pixfrac: float = 0.0  # 0: the smallest that covers the grid evenly
     nightly_flats: bool = False  # True: each light takes its own night's flats, the combined flat where it has none
+    flats_for: tuple = ()        # "[FILTER:]NIGHT=SET[+SET]": the flats that night's lights take
     min_weight: float = 0.05     # of the best frame's weight in its filter
     max_fwhm: float = 0.0        # times the filter's median star width; 0: no limit
     max_eccentricity: float = 0.0  # 0: no limit
@@ -86,6 +90,11 @@ def _checked(name: str, value):
                 raise SettingsError(f"filter_sharpness must be NAME=factor with a factor from 0 to 1, not {pair!r}")
             out.append(f"{filter_name}={number:g}")
         return tuple(out)
+    if name == "flats_for":
+        if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) and FLATS_FOR.match(v) for v in value):
+            raise SettingsError(f"flats_for must be a list of [FILTER:]NIGHT=SET[+SET], where NIGHT is the evening's "
+                                f"date (or undated) and SET a set of flats a dry run lists, not {value!r}")
+        return tuple(value)
     if name in ("keep_outliers", "remove_outliers"):
         if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")

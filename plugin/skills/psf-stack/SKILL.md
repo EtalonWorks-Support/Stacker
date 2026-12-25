@@ -96,8 +96,8 @@ build from raw frames. (`--cache FOLDER` on `psf-stack` is another way: it keeps
   night's flat, and the combined flat to a night without its own (`flat_warning` names such nights; `flat_nights` in a
   dry run says which flat each takes, and is empty without the option). With flats of one night only the pixels are the same either way. A night is named by the date of its evening, which may
   differ from the date in `DATE-OBS`.
-  Use it when dust or the camera's angle changed between nights. The tool cannot tell whether flats fit: if the camera,
-  filters or focuser were taken off between the flats and the lights, or you cannot tell, ask the user.
+  Use it when dust or the camera's angle changed between nights. Which flats fit which lights is for you to choose, from
+  the dry run (step 6).
 
 ### Darks of another exposure or temperature
 
@@ -162,6 +162,32 @@ and disk (it does not look at what is free: `df` and `free` do). The temporary f
 outright can leave one behind, to be removed by hand once no run is using it; the masters take 4 bytes a pixel
 each. It does not look at pixels, so it cannot say whether frames will
 register or the field will solve.
+
+### Choose the flats and show them
+
+Before stacking, choose the flats of every range of lights and show the user the choice. Flats are often combined or
+taken on another night, so a light need not have flats of its own night.
+
+The dry run's `flat_sets` lists what there is, and each filter's `light_ranges` what would be taken. Judge a set by:
+
+- **What it was taken for.** A set's name, folders and file names often say the target or session it goes with. Flats
+  of another target that share a folder are a separate set; do not mix them in without a reason.
+- **The camera.** The same gain, offset, binning and readout mode, and a close `focus_position`. A very different one,
+  or a focus temperature far from the lights', suggests the optical train changed.
+- **Time.** The nearest set in date, and one taken after the lights of a session as readily as before. Flats headers
+  often give no camera angle: ask the user if the camera, filters or focuser may have been taken off or turned in
+  between.
+
+Give your choice with `--flats-for NIGHT=SET` for each night that should not take the default, run the dry run again,
+and show one table for each filter, made from that dry run's `light_ranges`:
+
+| Lights (first to last file) | Dates | Count | Flats (first to last file) | Flat date | Count |
+|---|---|---|---|---|---|
+
+One row for each night of lights (nights in a row that take the same flats may share one), and one for each set of
+flats it takes. Under the table, list every range's `not_taken` files and `missing_numbers`, so that no range reads as
+whole when it is not. Say why you chose each set, and what you could not tell. If more than one choice is reasonable,
+ask before stacking; otherwise carry on, and keep the same `--flats-for` flags for the run.
 
 ## 7. Run
 

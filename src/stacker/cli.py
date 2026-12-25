@@ -47,6 +47,8 @@ _OTHERS = {
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
     "nightly_flats": "divide each light by its own night's flat (the combined flat for a night without its own), "
                      "not by one flat per filter from every night",
+    "flats_for": "the flats a night's lights take, as NIGHT=SET[+SET] or FILTER:NIGHT=SET[+SET], with the sets a "
+                 "dry run lists (give the flag again for more)",
     "drizzle": "also write a drizzled master: off, auto (as the report advises) or a scale from 1 to 3",
     "autocrop": "also write each master cut to the rectangle that half the frames of every filter cover",
     "filter_sharpness": "one filter's own sharpness factor, as NAME=factor (give the flag again for more)",
@@ -57,7 +59,7 @@ _OTHERS = {
     "remove_outliers": "leave a listed item out of the stack (its id; give the flag again for more)",
     "reference_filter": "filter whose sharpest frame everything registers to (default: the one with most stars)",
 }
-_FLAGS = {"filter_sharpness": "--filter-sharpness", "flag_outliers": "--no-flag-outliers", "keep_outliers": "--keep-outlier", "remove_outliers": "--remove-outlier"}
+_FLAGS = {"flats_for": "--flats-for", "filter_sharpness": "--filter-sharpness", "flag_outliers": "--no-flag-outliers", "keep_outliers": "--keep-outlier", "remove_outliers": "--remove-outlier"}
 # one exit status for each kind of failure, so a caller can act without reading the message
 _EXITS = {
     "ok": (0, "done, or a dry run that found nothing in the way"),
@@ -157,6 +159,7 @@ def main(argv=None) -> int:
                         help=f"{_OTHERS['mask_trails']} (default off)")
     tuning.add_argument("--nightly-flats", action="store_true", default=None,
                         help=f"{_OTHERS['nightly_flats']} (default off)")
+    tuning.add_argument("--flats-for", action="append", metavar="NIGHT=SET", help=_OTHERS["flats_for"])
     tuning.add_argument("--drizzle", help=f"{_OTHERS['drizzle']} (default off)")
     tuning.add_argument("--autocrop", action="store_true", default=None, help=f"{_OTHERS['autocrop']} (default off)")
     tuning.add_argument("--no-flag-outliers", dest="flag_outliers", action="store_false", default=None,
@@ -241,6 +244,13 @@ def _summary(report: dict, out) -> dict:
             **({key: report[key] for key in ("autocrop", "calibration_cache") if key in report})}
 
 
+def _gaps(found: dict) -> str:
+    """What a range of files from a first to a last does not hold."""
+    said = [f"{what}: {', '.join(map(str, found[key]))}"
+            for key, what in (("not_taken", "not taken"), ("missing_numbers", "no file numbered")) if key in found]
+    return f" ({'; '.join(said)})" if said else ""
+
+
 def _describe_plan(plan: dict) -> str:
     lines = []
     for name, f in plan["filters"].items():
@@ -250,6 +260,9 @@ def _describe_plan(plan: dict) -> str:
             lines.append(f"  {f['scaled_lights']} lights take darks of {sources}, scaled")
         lines += [f"  lights of {night}: {n['lights']}, flats of {n['flats_of']} ({n['flats']})"
                   for night, n in f["flat_nights"].items()]
+        for r in f["light_ranges"]:
+            lines.append(f"  files of {r['night']}: {r['first']} to {r['last']}{_gaps(r)}")
+            lines += [f"    with flats {s['set']}: {s['first']} to {s['last']}{_gaps(s)}" for s in r["flats"]]
     lines.append(f"{plan['bias']} bias frames")
     lines += [f"left out: {e['file']}: {e['reason']}" for e in plan["excluded"]]
     lines.append(f"{len(plan['outputs'])} files would be written; about "

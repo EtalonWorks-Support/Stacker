@@ -149,7 +149,20 @@ combined flat, and a warning (also `flat_warning` in the report) names those nig
 `DATE-LOC`, or by `DATE-OBS` (UTC) without it. A night with fewer than three flats counts as having none while another
 has three. A light with no readable time, and every light of a filter that has a flat without one, takes the combined
 flat. The report gives each frame's `flat_night` (none: the combined flat); with `--nightly-flats`, a dry run says which
-flat each night takes. For each filter it writes the
+flat each night takes.
+
+**Matching flats to lights.** A dry run with `--json` reports what there is to match them by. `flat_sets` lists every
+set of flats: the night it was taken, its folders, the first and last file of each filter, and the focus position,
+temperatures and camera settings from the headers. A night's flats are one set, named by its date, unless their file
+names tell two sets of one filter apart, and each is then named by the date and the name (`2026-09-09/M 74`). Each
+filter's `light_ranges` gives for every night of lights the first and last file, the camera's angle and focus, and the
+files of the flats it would take. `not_taken` names files that lie inside a range (by capture time) without being part
+of it, and `missing_numbers` the frame numbers no file has. `--flats-for 2026-09-07=2026-10-14` gives the lights of one
+night the flats of a set you name, whether or not they share a night; `SET+SET` combines sets, `Ha:NIGHT=SET` speaks
+for one filter, and the flag may be given again. A night not named takes what it would have without it. The report
+keeps the `light_ranges` of the run.
+
+For each filter it writes the
 master (FITS, 0 to 1 scale, TAN WCS (with SIP distortion terms where the field is found curved), NaN where no frame covers), a `_variance.fits`, a `_coverage.fits` (frames
 surviving per pixel) and a `_mask.fits`, and one `_report.json` with each frame's weight and rejected fraction, the frames left out and why,
 and the astrometric residual. Nothing is overwritten.
@@ -193,6 +206,7 @@ the report records the values used.
 | `filter_sharpness` | `--filter-sharpness` | none | `NAME=F`: one filter's own sharpness factor |
 | `match_star_sizes` | `--match-star-sizes` | false | choose each filter's factor to bring star sizes together |
 | `nightly_flats` | `--nightly-flats` | false | each light takes its own night's flat |
+| `flats_for` | `--flats-for` | none | `[FILTER:]NIGHT=SET[+SET]`: the flats a night's lights take |
 | `autocrop` | `--autocrop` | false | also write each master cut to the covered rectangle |
 | `drizzle` | `--drizzle` | off | `off`, `auto` or a scale from 1 to 3: also write a drizzled master |
 | `drizzle_pixfrac` | `--drizzle-pixfrac` | 0 | drop size as a part of an input pixel, up to 1; 0: chosen from the dither |

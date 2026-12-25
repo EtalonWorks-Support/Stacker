@@ -14,6 +14,7 @@
 
 """One target's run: calibration masters, then every filter registered to one reference frame."""
 
+import hashlib
 import json
 import math
 import multiprocessing
@@ -33,10 +34,10 @@ from astropy.time import Time
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, flatsets, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
 from .names import COMMAND
 from .publishing import publish_all
-from .settings import Settings
+from .settings import FLATS_FOR, Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
 # scaled darks: warn beyond what was tested, and leave out a light this far from every dark's temperature
@@ -158,7 +159,8 @@ def _saturated_path(calibrated) -> Path:
 
 
 def _flat_file(order: int, flat_night) -> str:
-    return f"flat_{order}_{flat_night or 'all'}.npy"  # filter names may not be safe in file names
+    # neither filter names nor the names of sets of flats may be safe in file names
+    return f"flat_{order}_{hashlib.sha1(flat_night.encode()).hexdigest()[:12] if flat_night else 'all'}.npy"
 
 
 def _start_method() -> str:
@@ -333,6 +335,9 @@ class _Inputs:
     flat_warnings: dict   # filter -> the nights without flats of their own
     checked: list         # headers the calibration frames were matched to the lights on
     not_checked: list     # headers no frame carries
+    all_lights: list      # every light asked for, those left out too
+    flat_frames: list     # every flat of the lights' filters
+    set_of: dict          # flat path -> the set it belongs to
 
 
 def _need(found, *keys) -> None:
@@ -462,11 +467,13 @@ def _raw_or_master(raw: list, built: list, what: str) -> list:
     return raw or built
 
 
-def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flats=False, scale_darks=False) -> _Inputs:
+def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flats=False, scale_darks=False,
+            flats_for=()) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
     _exposures(science)
+    all_lights = science
     wanted = {float(f.header["EXPOSURE"]) for f in science}
     all_darks, dark_masters = frames.scan(darks, imagetyp="DARK"), frames.scan(darks, imagetyp="MASTER DARK")
     _exposures([*all_darks, *dark_masters])
@@ -547,6 +554,9 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     for frame in used:
         if int(frame.header.get("BITPIX", 16)) < 0 and not frames.is_master(frame.header):
             raise StackError(f"{frame.path} has floating point pixels, not a camera's raw counts")
+    flat_frames = [f for f in flat_frames if f.filter_name in by_filter]
+    set_of = flatsets.ids(flat_frames)
+    named = _named_flats(flats_for, by_filter, flats_of_filter, set_of)
     flats_by_filter, flat_of, flat_warnings = {}, {}, {}
     for name, members in by_filter.items():
         taken = {frame.path: nights.night(frame.header) for frame in flats_of_filter[name]}
@@ -554,13 +564,18 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
         lit = {f.path: nights.night(f.header) for f in members}
         undated = sum(at is None for at in taken.values())  # without every flat's time they cannot be told apart
         chosen = nights.match(set(lit.values()), {} if undated or not nightly_flats else by_night)
+        said_for = {night: sets for (of, night), sets in named.items() if of == name}
+        for night, sets in said_for.items():
+            chosen[night] = "+".join(sets)
+            by_night[chosen[night]] = [p for p in taken if set_of[p] in sets]
         flat_of.update({path: chosen[night] for path, night in lit.items()})
         flats_by_filter[name] = {n: by_night[n] for n in sorted({n for n in chosen.values() if n})}
         if None in chosen.values():
             flats_by_filter[name][None] = list(taken)
         built = {f.path for f in built_flats if f.filter_name == name}
         if built and any(len(paths) > 1 for paths in flats_by_filter[name].values()):
-            raise StackError(f"several master {name} flats: give one, or each night's with --nightly-flats")
+            raise StackError(f"several master {name} flats: give one, each night's with --nightly-flats, or "
+                             "say which with --flats-for")
         without = sorted(str(night or "unknown") for night, flats_of in chosen.items() if flats_of is None)
         if nightly_flats and without:
             said = []
@@ -574,7 +589,33 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     darks_by_exposure = {e: [f.path for f in members] for e, members in groups.items()}
     return _Inputs(by_filter, flats_by_filter, flat_of, darks_by_exposure, [f.path for f in bias_frames],
                    dark_of, scaled, dark_temperature, temperature_tolerance, excluded or [], flat_warnings, checked,
-                   not_checked)
+                   not_checked, all_lights, flat_frames, set_of)
+
+
+def _named_flats(flats_for, by_filter, flats_of_filter, set_of) -> dict:
+    """(filter, night) -> the sets of flats ``flats_for`` names for those lights; a filter's own entry wins."""
+    out = {}
+    entries = sorted((FLATS_FOR.match(pair) for pair in flats_for), key=lambda m: m["filter"] is not None)
+    for entry in entries:
+        pair, only, night, sets = entry[0], entry["filter"], entry["night"], entry["sets"].split("+")
+        if only is not None and only not in by_filter:
+            raise StackError(f"flats_for {pair}: no lights in the filter {only!r}: there are {', '.join(by_filter)}")
+        unknown = sorted(set(sets) - set(set_of.values()))
+        if unknown:
+            raise StackError(f"flats_for {pair}: no set of flats {', '.join(unknown)}; there are "
+                             f"{', '.join(sorted(set(set_of.values())))}")
+        of = [name for name in ([only] if only else by_filter)
+              if any((nights.night(f.header) or "undated") == night for f in by_filter[name])]
+        if not of:
+            raise StackError(f"flats_for {pair}: no lights of {night}")
+        for name in of:
+            have = {set_of[f.path] for f in flats_of_filter[name]}
+            lacking = ", ".join(sorted(set(sets) - have))
+            if lacking:
+                advice = f"; name that filter's own with {name}:{night}=SET" if only is None and have else ""
+                raise StackError(f"flats_for {pair}: no {name} flats in {lacking}{advice}")
+            out[name, None if night == "undated" else night] = sets
+    return out
 
 
 @dataclass
@@ -599,7 +640,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     for folder in (out, *([Path(keep)] if keep is not None else [])):
         _check_writable(folder)
     found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance, settings.nightly_flats,
-                    settings.scale_darks)
+                    settings.scale_darks, settings.flats_for)
     for name, warning in found.flat_warnings.items():
         print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
@@ -639,7 +680,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
 
 def _flat_nights(found: _Inputs, name: str) -> dict:
     """For each night of one filter's lights, which flat it takes; empty when all take the combined flat unasked."""
-    if name not in found.flat_warnings and None in found.flats[name]:
+    if name not in found.flat_warnings and list(found.flats[name]) == [None]:
         return {}
     out = {}
     for frame in found.lights[name]:
@@ -648,6 +689,25 @@ def _flat_nights(found: _Inputs, name: str) -> dict:
                                {"flats_of": flats_of or "combined", "flats": len(found.flats[name][flats_of]),
                                 "lights": 0})
         entry["lights"] += 1
+    return out
+
+
+def _light_ranges(found: _Inputs, name: str) -> list:
+    """For each night of one filter's lights: the files, how they were taken, and the files of the flats they take."""
+    by_night: dict = {}
+    for frame in found.lights[name]:
+        by_night.setdefault(nights.night(frame.header) or "undated", []).append(frame)
+    asked = [f for f in found.all_lights if f.filter_name == name]
+    of_filter = [f for f in found.flat_frames if f.filter_name == name]
+    out = []
+    for night, members in sorted(by_night.items()):
+        taken = set(found.flats[name][found.flat_of[members[0].path]])
+        sets: dict = {}
+        for flat in of_filter:
+            if flat.path in taken:
+                sets.setdefault(found.set_of[flat.path], []).append(flat)
+        out.append({"night": night, **flatsets.span(members, asked), **flatsets.camera(members),
+                    "flats": [{"set": of, **flatsets.span(sets[of], of_filter)} for of in sorted(sets)]})
     return out
 
 
@@ -685,8 +745,10 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
                                    "scaled_lights": sum(f.path in found.scaled for f in members)}
                                   if settings.scale_darks else {}),
                                "flat_nights": _flat_nights(found, name),
+                               "light_ranges": _light_ranges(found, name),
                                **({"flat_warning": found.flat_warnings[name]} if name in found.flat_warnings else {})}
                         for name, members in found.lights.items()},
+            "flat_sets": flatsets.describe(found.flat_frames, found.set_of),
             "bias": len(found.bias),
             "excluded": found.excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
@@ -847,6 +909,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 **({"flat_nights": _flat_nights(found, name), "flat_warning": found.flat_warnings[name]}
                    if name in found.flat_warnings else {}),
                 **({"dark_warning": dark_warnings[name]} if name in dark_warnings else {}),
+                "light_ranges": _light_ranges(found, name),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
                  **({"dark_exposure_s": frame.dark_exposure,

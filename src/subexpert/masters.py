@@ -116,7 +116,10 @@ def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False
     pipeline._check_writable(out)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    with tempfile.TemporaryDirectory(dir=out, prefix=".masters-") as temporary, disk.told(out):
+    # the raw frames of the largest set, at 2 bytes a pixel, and every master, at 4
+    pixels = max(int(m[0].header["NAXIS1"]) * int(m[0].header["NAXIS2"]) for _, m in sets.values())
+    needed = pixels * (2 * max(len(m) for _, m in sets.values()) + 4 * len(sets))
+    with tempfile.TemporaryDirectory(dir=out, prefix=".masters-") as temporary, disk.told(out, needed):
         temporary = Path(temporary)
         offset = calibrate.master([f.path for f in bias_frames], scratch=temporary) if flats else None
         for name, (kind, members) in sets.items():

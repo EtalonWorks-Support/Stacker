@@ -21,6 +21,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import disk
+
 from . import calibrate, frames, xisf
 
 # a master is good only for the code that built it
@@ -57,7 +59,8 @@ class Cache:
         self.folder.mkdir(parents=True, exist_ok=True)
         partial = path.with_name(f".{path.stem}.{os.getpid()}.npy")  # appears whole or not at all
         try:
-            np.save(partial, made)
+            with disk.told(self.folder):
+                np.save(partial, made)
             os.replace(partial, path)
         finally:
             partial.unlink(missing_ok=True)  # still there only when the write failed

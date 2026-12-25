@@ -423,7 +423,8 @@ def _check_temperature(science, darks, bias, tolerance):
             excluded.append({"file": str(frame.path),
                              "reason": f"sensor at {temperature:.1f} C, darks at {reference:.1f} C"})
     if not kept:
-        raise StackError(f"no light is within {tolerance:g} C of the darks' temperature, {reference:.1f} C")
+        could = _scaling_could(_temperature_left_out(science, darks, excluded, bool(bias)))
+        raise StackError(f"no light is within {tolerance:g} C of the darks' temperature, {reference:.1f} C; {could}")
     return kept, excluded
 
 
@@ -434,6 +435,13 @@ def _temperature_left_out(science, darks, excluded, bias: bool) -> dict:
     near = sum(str(f.path) in left_out and abs(float(f.header["CCD-TEMP"]) - reference) <= _MOST_APART
                for f in science)
     return {"lights": len(left_out), "scale_darks_could_try": int(near), "bias": bias}
+
+
+def _scaling_could(warm: dict) -> str:
+    given = "bias frames given" if warm["bias"] else "it needs --bias, which was not given"
+    return (f"{warm['lights']} lights are left out for their temperature; --scale-darks could try "
+            f"{warm['scale_darks_could_try']} of them ({given}). Scaling across temperatures has been tested only on "
+            "simulated darks.")
 
 
 def _scaled_darks(science, offered: dict, tolerance):
@@ -542,7 +550,8 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     (checked if compared and every_temperature else not_checked).append("CCD-TEMP")
     lost = [name for name in all_filters if not any(f.filter_name == name for f in science)]
     if lost:
-        raise StackError(f"no {', '.join(lost)} light is within {within:g} C of the darks' temperature")
+        could = f"; {_scaling_could(warm)}" if warm else ""
+        raise StackError(f"no {', '.join(lost)} light is within {within:g} C of the darks' temperature{could}")
     by_filter = {name: [f for f in science if f.filter_name == name]
                  for name in sorted({f.filter_name for f in science})}
     for name, found in by_filter.items():
@@ -633,18 +642,17 @@ def _dates(found: list, lit: tuple | None = None) -> dict:
     if any(frames.is_master(f.header) for f in found):
         out["from_master"] = True
     if dated and lit:
-        first, last, early, late = (date.fromisoformat(d) for d in (dated[0], dated[-1], *lit))
-        out["days_from_lights"] = [max(0, (early - last).days, (first - late).days),
-                                   max(abs((late - first).days), abs((last - early).days))]
+        apart = [abs((date.fromisoformat(t) - date.fromisoformat(n)).days) for t in set(dated) for n in set(lit)]
+        out["days_from_lights"] = [min(apart), max(apart)]
     return out
 
 
 def _calibration_dates(science, darks, bias, flats_by_filter, flat_frames) -> dict:
     """The dates of the lights and of each kind of calibration frame taken for them."""
-    of_lights = sorted(n for f in science if (n := nights.night(f.header)))
-    lit = (of_lights[0], of_lights[-1]) if of_lights else None
+    of_lights = sorted({n for f in science if (n := nights.night(f.header))})
+    lit = of_lights or None
     by_path = {f.path: f for f in flat_frames}
-    return {"lights": {"first": lit and lit[0], "last": lit and lit[1]},
+    return {"lights": {"first": lit and lit[0], "last": lit and lit[-1]},
             **({"bias": _dates(bias, lit)} if bias else {}),
             "darks": _dates(darks, lit),
             "flats": {name: _dates([by_path[p] for p in dict.fromkeys(p for v in by_night.values() for p in v)], lit)
@@ -714,10 +722,7 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xi
         print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
     if warm := found.temperature_left_out:
-        given = "bias frames given" if warm["bias"] else "it needs --bias, which was not given"
-        print(f"{COMMAND}: warning: {warm['lights']} lights are left out for their temperature; --scale-darks could "
-              f"try {warm['scale_darks_could_try']} of them ({given}). Scaling across temperatures has been tested "
-              "only on simulated darks.", file=sys.stderr, flush=True)
+        print(f"{COMMAND}: warning: {_scaling_could(warm)}", file=sys.stderr, flush=True)
     for folder in _leftovers(out):
         print(f"{COMMAND}: warning: {folder} was left by an earlier run that was killed; delete it to free its "
               "space, unless that run is still going", file=sys.stderr, flush=True)

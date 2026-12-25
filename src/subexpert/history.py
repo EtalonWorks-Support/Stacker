@@ -102,6 +102,26 @@ def read(path) -> list[dict]:
     return list(entries.values())
 
 
+def dated(dates: dict) -> list:
+    """The dates of the calibration frames, a line for each kind."""
+    kinds = [(kind, dates[kind]) for kind in ("bias", "darks") if kind in dates]
+    kinds += [(f"flats {name}", found) for name, found in dates["flats"].items()]
+    lines = []
+    for kind, found in kinds:
+        if found["first"] is None:
+            when = "date unknown"
+        else:
+            when = found["first"] if found["first"] == found["last"] else f"{found['first']} to {found['last']}"
+            if "days_from_lights" in found:
+                near, far = found["days_from_lights"]
+                when += f", {near if near == far else f'{near} to {far}'} days from the lights"
+            if "undated" in found:
+                when += f", {found['undated']} with date unknown"
+        master = " (a master carries the date of one of its frames)" if found.get("from_master") else ""
+        lines.append(f"  {kind}: {found['frames']} frames, {when}{master}")
+    return ["calibration dates:", *lines]
+
+
 def _text(entry: dict) -> str:
     lines = [f"{entry['started']}  {entry['command']}  {entry['status']}  [{entry['id']}]"]
     if "error" in entry:
@@ -111,6 +131,8 @@ def _text(entry: dict) -> str:
         nights = ", ".join(f"{night} with {len(paths)} flats" for night, paths in flats.get(name, {}).items())
         lines.append(f"  {name}: {len(found)} lights" + (f"; {nights}" if nights else ""))
     lines += [f"  left out: {Path(e['file']).name}: {e['reason']}" for e in entry.get("excluded", [])]
+    if "calibration_dates" in entry:
+        lines += dated(entry["calibration_dates"])
     changed = entry.get("changed_settings")
     if changed:
         lines.append("  settings changed: " + ", ".join(f"{k}={v}" for k, v in changed.items()))

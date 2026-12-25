@@ -46,19 +46,27 @@ def reserve_frame(mapped, index: int, rows=None) -> None:
         spans = list(zip(edges[::2], edges[1::2]))
     if not spans:
         return
-    if not hasattr(os, "posix_fallocate"):  # Windows and macOS
-        if free_bytes(Path(mapped.filename).parent) < sum(int(b - a) for a, b in spans) * row:
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-        return
     with open(mapped.filename, "r+b") as file:
         for first, last in spans:
-            try:
-                os.posix_fallocate(file.fileno(), mapped.offset + index * frame + int(first) * row,
-                                   int(last - first) * row)
-            except OSError as error:
-                if error.errno not in (errno.EOPNOTSUPP, errno.EINVAL):  # a filesystem that cannot: written as before
-                    raise
-                return
+            start, length = mapped.offset + index * frame + int(first) * row, int(last - first) * row
+            if hasattr(os, "posix_fallocate"):
+                try:
+                    os.posix_fallocate(file.fileno(), start, length)
+                    continue
+                except OSError as error:
+                    if error.errno not in (errno.EOPNOTSUPP, errno.EINVAL):  # a filesystem that cannot
+                        raise
+            _rewrite(file, start, length)
+
+
+def _rewrite(file, start: int, length: int) -> None:
+    """Where the system cannot reserve: write what is there back over itself, which takes its blocks."""
+    for at in range(start, start + length, 1 << 22):
+        file.seek(at)
+        chunk = file.read(min(1 << 22, start + length - at))
+        file.seek(at)
+        file.write(chunk)
+    file.flush()
 
 
 def _is_full(error: OSError) -> bool:

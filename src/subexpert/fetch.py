@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``psf-stack-fetch``: download the parts of the all-sky star table that your sky needs.
+"""``subexpert-fetch``: download the parts of the all-sky star table that your sky needs.
 
 The table comes in bands of declination (``catalogue.BANDS``). The published address is a list of them with their sizes
 and checksums; its own SHA-256 is given or built in. This is the one part of the package that uses the network, and only
@@ -35,7 +35,7 @@ from .catalogue import BANDS, FORMAT
 from .names import COMMAND, FETCH, PRODUCT
 from .publishing import publish
 
-# the address and checksum of the published list of bands: the catalogue's own release, apart from Stacker's
+# the address and checksum of the published list of bands: the catalogue's own release, apart from SubExpert's
 URL: str | None = "https://github.com/EtalonWorks-Support/Stacker/releases/download/star-catalog-v1/bands.json"
 SHA256: str | None = "82999c5c0456bb9adc6c4a576363e1b747bb6cdd7acfc5f79dc896a4bd62fb33"
 
@@ -43,7 +43,7 @@ MIN_ALTITUDE = 20.0  # degrees above the horizon a field must reach for its band
 _CHUNK = 1 << 20
 _LIST_LIMIT = 1 << 20  # bytes; the list of bands is far smaller
 _TIMEOUT = 60  # seconds without a byte
-_STATUS = {"settings": 5, "io": 7, "internal": 1}  # as psf-stack's
+_STATUS = {"settings": 5, "io": 7, "internal": 1}  # as subexpert's
 
 
 class _Refused(Exception):

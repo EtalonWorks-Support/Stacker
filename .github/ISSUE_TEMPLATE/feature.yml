@@ -1,0 +1,16 @@
+name: Feature request
+description: Something you want SubExpert to do
+labels: [enhancement]
+body:
+  - type: textarea
+    attributes:
+      label: What you want to do
+      description: The task, in your own words
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: How you do it today
+      description: What you use or work around with now
+    validations:
+      required: false

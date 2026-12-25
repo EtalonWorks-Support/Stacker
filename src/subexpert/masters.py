@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""psf-stack-masters: build master bias, darks and flats from raw calibration frames, to stack with later."""
+"""subexpert-masters: build master bias, darks and flats from raw calibration frames, to stack with later."""
 
 import argparse
 import json
@@ -28,7 +28,7 @@ from . import __version__, calibrate, frames, history, nights, pipeline, stoppin
 from .names import COMMAND, MASTERS
 from .publishing import publish_all
 
-_STATUS = {"inputs": 3, "header": 6, "io": 7, "internal": 1}  # as the stacker's
+_STATUS = {"inputs": 3, "header": 6, "io": 7, "internal": 1}  # as subexpert's
 _TOLERANCE = pipeline.Settings().temperature_tolerance
 _COPIED = ("GAIN", "OFFSET", "XBINNING", "YBINNING", "READOUTM", "EGAIN", "DATE-OBS", "DATE-LOC")
 

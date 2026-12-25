@@ -1,7 +1,7 @@
 [project]
-name = "psf-stack"
+name = "subexpert"
 version = "0.1.0"
-description = "Calibrate and stack raw monochrome frames into linear masters, from the command line"
+description = "EtalonWorks™ SubExpert: calibrate and stack raw monochrome frames into linear masters, from the command line"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
@@ -14,16 +14,16 @@ dependencies = [
 ]
 
 [project.scripts]
-psf-stack = "stacker.cli:main"
-psf-stack-fetch = "stacker.fetch:main"
-psf-stack-region = "stacker.region:main"
-psf-stack-match = "stacker.match:main"
-psf-stack-masters = "stacker.masters:main"
-psf-stack-history = "stacker.history:main"
+subexpert = "subexpert.cli:main"
+subexpert-fetch = "subexpert.fetch:main"
+subexpert-region = "subexpert.region:main"
+subexpert-match = "subexpert.match:main"
+subexpert-masters = "subexpert.masters:main"
+subexpert-history = "subexpert.history:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/stacker"]
+packages = ["src/subexpert"]

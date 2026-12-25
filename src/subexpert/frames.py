@@ -70,7 +70,7 @@ def _type(header) -> str:
 
 
 def is_master(header) -> bool:
-    """Whether a frame is a calibration master built by ``psf-stack-masters``."""
+    """Whether a frame is a calibration master built by ``subexpert-masters``."""
     return _type(header).startswith("MASTER ")
 
 

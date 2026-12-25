@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""psf-stack-match: blur chosen filters' masters to one point spread function, so combined colours have no rims.
+"""subexpert-match: blur chosen filters' masters to one point spread function, so combined colours have no rims.
 
 The matched files are new files beside nothing they replace, and are for pictures: blurring correlates the noise of
 neighbouring pixels and changes the point spread function, so do not measure from them or model it from them."""
@@ -42,7 +42,7 @@ _PER_NODE = 4           # usable stars for each part before auto divides the fie
 _MAX_GRID = 7
 _KERNEL_MAX = 24        # px, the widest kernel radius
 _SAME_STAR_PX = 3.0
-_NO_DATA = 8            # psf-stack's mask bit
+_NO_DATA = 8            # subexpert's mask bit
 _REACHED_NO_DATA = 16   # added: part of the kernel fell where the master holds nothing
 _SPREAD = 0.01          # a mask bit goes to every pixel that takes this part of its value from a marked one
 _MARGIN = 0.02          # px^2: covariance an extra blur must exceed to be worth it, as a part of the target's
@@ -97,7 +97,7 @@ def _masters(report: Path, filters: list, target) -> tuple[str, dict]:
         raise MatchError(f"--target must be one of the chosen filters, not {target!r}", "settings")
     paths = {}
     for name in filters:
-        # beside the report first: a listed path can be relative to the folder psf-stack ran in, and name other files here
+        # beside the report first: a listed path can be relative to the folder subexpert ran in, and name other files here
         path = report.parent / Path(listed[name]["master"]).name
         if not path.is_file():
             path = Path(listed[name]["master"])
@@ -380,7 +380,7 @@ def _header(header, target: str, grid: int, fwhm: float):
 
 
 def run(*, report, filters, out, target=None, grid="auto") -> dict:
-    """Match the masters of ``filters`` in the psf-stack ``report`` into ``out``; returns the match report."""
+    """Match the masters of ``filters`` in the subexpert ``report`` into ``out``; returns the match report."""
     report, out, filters = Path(report), Path(out), list(filters)
     if grid != "auto":
         try:

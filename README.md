@@ -1,8 +1,8 @@
-# psf-stack: an agent-first calibration and stacking tool
+# EtalonWorks™ SubExpert: an agent-first calibration and stacking tool
 
 > **Work in progress.** This is not released yet. Commands, settings, output formats and results may still change.
 
-`psf-stack` turns one target's raw frames into linear, calibrated masters, one per filter, from the command line. The
+`subexpert` turns one target's raw frames into linear, calibrated masters, one per filter, from the command line. The
 design goal is to be **filter agnostic**: broadband, narrowband or any other filter. It is meant to be a tool that an AI agent can run
 unattended as well as a person can: efficient to call, cheap to read, and safe to retry.
 
@@ -88,22 +88,22 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
 Python 3.11 or later. From a clone of this repository:
 
-    git clone https://github.com/EtalonWorks-Support/Stacker
-    cd Stacker
+    git clone https://github.com/EtalonWorks-Support/SubExpert
+    cd SubExpert
     pip install .
 
 or `uv tool install .`. Without cloning:
-`uv tool install git+https://github.com/EtalonWorks-Support/Stacker`. It needs NumPy, SciPy, Astropy and drizzle.
+`uv tool install git+https://github.com/EtalonWorks-Support/SubExpert`. It needs NumPy, SciPy, Astropy and drizzle.
 
 ## Usage
 
-`psf-stack` calibrates one target's raw monochrome lights and stacks them into one linear master
+`subexpert` calibrates one target's raw monochrome lights and stacks them into one linear master
 per filter, all on one common grid. It needs flats for each
 filter, darks of each exposure the lights use, bias frames, and a table of the field's stars (below). It makes no network call:
 
 ```bash
 # field-2mass.ecsv: the 2MASS stars of the field
-psf-stack --lights raw/light --object "My target" --flats raw/flat --darks raw/dark --bias raw/bias \
+subexpert --lights raw/light --object "My target" --flats raw/flat --darks raw/dark --bias raw/bias \
     --catalogue field-2mass.ecsv --out masters/
 ```
 
@@ -111,17 +111,17 @@ The star table is any table Astropy reads. The one meant for use is the [2MASS P
 Catalog](https://irsa.ipac.caltech.edu/Missions/2mass.html) (`ra`, `dec`, `j_m` from IRSA, or `RAJ2000`, `DEJ2000`,
 `Jmag` as VizieR serves it); UCAC4 and Gaia DR3 columns are read too. Take a cone a little wider than the frame around
 the target. Or give `--catalogue` a folder of the all-sky bands (next), laid out as
-[`catalogue.py`](src/stacker/catalogue.py) describes: only the stars around the pointing are read from them.
+[`catalogue.py`](src/subexpert/catalogue.py) describes: only the stars around the pointing are read from them.
 
 The all-sky table comes in six bands of declination, each 30 degrees tall, because your latitude decides which of
 them you can ever image. Give the command your latitude (south negative) and it takes the bands that hold sky rising at
 least 20 degrees there (`--min-altitude` changes that), or name bands, or take the whole sky:
 
 ```bash
-psf-stack-fetch --out stars/ --latitude 45
-psf-stack-fetch --out stars/ --bands n00 n30
-psf-stack-fetch --out stars/ --all
-psf-stack ... --catalogue stars/
+subexpert-fetch --out stars/ --latitude 45
+subexpert-fetch --out stars/ --bands n00 n30
+subexpert-fetch --out stars/ --all
+subexpert ... --catalogue stars/
 ```
 
 | Band | Declination | Size |
@@ -133,11 +133,11 @@ psf-stack ... --catalogue stars/
 | `n30` | 30 to 60 | 0.19 GB |
 | `n60` | 60 to 90 | 0.07 GB |
 
-The stacker reads every band the field reaches into, and names any that is missing, with the command that gets it (a
-dry run does this before any work). `psf-stack-fetch` downloads from the
+SubExpert reads every band the field reaches into, and names any that is missing, with the command that gets it (a
+dry run does this before any work). `subexpert-fetch` downloads from the
 [star catalogue release](https://github.com/EtalonWorks-Support/Stacker/releases/tag/star-catalog-v1) (version 1.0,
 about 1 GB for the whole sky, 3,000 stars per square degree at most), or from another list of bands given with `--url`
-and `--sha256`. The catalogue has its own version, which the run report records; Stacker reads catalogue format 1 and
+and `--sha256`. The catalogue has its own version, which the run report records; SubExpert reads catalogue format 1 and
 says so plainly of any other. It keeps a file only if its SHA-256 matches, overwrites nothing, leaves
 no part file behind, and skips what is already there. A run that fails part way keeps the bands already checked, so that
 running it again takes only the rest. It takes `--json`, and exits 0, 5 (no usable address, checksum or
@@ -275,7 +275,7 @@ data tested so far `noise-model` did better, so it is the one to use.
 
 ## The project's history
 
-Every command records what it did in `psf-stack-history.jsonl`, one line when it starts and one when it ends, and only
+Every command records what it did in `subexpert-history.jsonl`, one line when it starts and one when it ends, and only
 ever adds to it: you can go back and see how a dataset was processed. An entry holds the time, the tool's version, the
 command line, every setting with its default or chosen value, the frames used, the lights left out and why, which flats
 went with which night's lights, the files written, the warnings, and whether it finished, failed or was stopped. A
@@ -287,19 +287,19 @@ project with several output folders, give `--project FOLDER` the first time; lat
 `--dry-run` changes nothing and records nothing.
 
 ```bash
-psf-stack-history my-project                 # every entry, oldest first
-psf-stack-history my-project --show ID       # one entry in full
-psf-stack-history my-project --json          # all of them, for a program
-psf-stack-history my-project --add-note "Flats of 2026-10-02: the nearest set."
+subexpert-history my-project                 # every entry, oldest first
+subexpert-history my-project --show ID       # one entry in full
+subexpert-history my-project --json          # all of them, for a program
+subexpert-history my-project --add-note "Flats of 2026-10-02: the nearest set."
 ```
 
 ## Calibration masters
 
-`psf-stack-masters` builds the master bias, darks and flats on their own, without any lights, to stack with later:
+`subexpert-masters` builds the master bias, darks and flats on their own, without any lights, to stack with later:
 
 ```bash
-psf-stack-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration/
-psf-stack --lights raw/light --object "My target" --flats calibration --darks calibration --bias calibration \
+subexpert-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration/
+subexpert --lights raw/light --object "My target" --flats calibration --darks calibration --bias calibration \
     --catalogue stars/ --out masters/
 ```
 
@@ -348,11 +348,11 @@ one number per frame. The report lists the reference frames and each frame's sur
 
 ## Matching star sizes between filters
 
-For colour pictures, `psf-stack-match` blurs the masters of the filters you choose until their stars have one shape, so
+For colour pictures, `subexpert-match` blurs the masters of the filters you choose until their stars have one shape, so
 that combined colours have no rims. Nothing runs it unless you do, and it changes no master: it writes new files.
 
 ```bash
-psf-stack-match --report masters/M_74_report.json --filters Red Green Blue --out matched/
+subexpert-match --report masters/M_74_report.json --filters Red Green Blue --out matched/
 ```
 
 Leave luminance out of `--filters` to keep it sharp. **Matched files are for pictures, not for measurement or science:**
@@ -381,11 +381,11 @@ unsaturated stars standing alone. `--describe` prints the interface, and `--json
 
 ## Looking at a piece of an image
 
-Agents cannot read FITS. `psf-stack-region` hands a square of a frame or master back as a PNG picture, with statistics:
+Agents cannot read FITS. `subexpert-region` hands a square of a frame or master back as a PNG picture, with statistics:
 
 ```bash
-psf-stack-region --image masters/M_74_Lum.fits --radec 24.174 15.784 --size 128 --out look --json
-psf-stack-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
+subexpert-region --image masters/M_74_Lum.fits --radec 24.174 15.784 --size 128 --out look --json
+subexpert-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
 ```
 
 The place is `--pixel X Y`, `--radec RA DEC`, or `--item` (a listed outlier). `--compare` adds one picture of the same
@@ -395,7 +395,7 @@ extracted pixels only, **`whole_image`** of the whole image they came from. Each
 maximum, mean, median, standard and robust deviation, percentiles, the background and its gradient, and the stars with
 their width, elongation and angle (with uncertainties; none where fewer than three stars can be measured, with the
 reason; a caution where the stars are few or disagree). The angle is of the long axis, from +x towards +y of the
-array. The scatter figures include structure; on a psf-stack master, `noise_from_variance` is the predicted noise. The frames of a comparison are raw, not calibrated, resampled to the master's grid, and say so. `--describe`
+array. The scatter figures include structure; on a subexpert master, `noise_from_variance` is the predicted noise. The frames of a comparison are raw, not calibrated, resampled to the master's grid, and say so. `--describe`
 prints the interface.
 
 ## Satellite trails
@@ -453,9 +453,9 @@ and stack. `--no-flag-outliers` turns the list off.
 ## For agents
 
 ```bash
-psf-stack --describe             # inputs, settings, outputs and exit statuses as JSON; no other argument needed
-psf-stack ... --dry-run --json   # the checks a run makes, what it would write, the temporary disk it needs
-psf-stack ... --json             # one JSON object on standard output; progress on standard error
+subexpert --describe             # inputs, settings, outputs and exit statuses as JSON; no other argument needed
+subexpert ... --dry-run --json   # the checks a run makes, what it would write, the temporary disk it needs
+subexpert ... --json             # one JSON object on standard output; progress on standard error
 ```
 
 With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean
@@ -488,16 +488,20 @@ Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
 
 ## Using it from an AI agent
 
-[`plugin/skills/psf-stack/SKILL.md`](plugin/skills/psf-stack/SKILL.md) is a skill file that tells an AI agent how to use
+[`plugin/skills/subexpert/SKILL.md`](plugin/skills/subexpert/SKILL.md) is a skill file that tells an AI agent how to use
 these tools: the calibration masters, what to ask you first, when scaled darks deserve a warning, and how to read the
 result. It is a work in progress, as the tools are.
 
+## Feedback, bugs and feature requests
+
+[Open a GitHub issue](https://github.com/EtalonWorks-Support/SubExpert/issues/new/choose): there is a short form for each.
+
 ## Open source
 
-`psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 EtalonWorks LLC (see [NOTICE](NOTICE)).
+`subexpert` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 EtalonWorks LLC (see [NOTICE](NOTICE)).
 The licence does not grant any right to the EtalonWorks name or logos. Contributions are accepted under the same licence.
 
-**No software release yet.** There are no version tags or packages of Stacker; install from a checkout.
+**No software release yet.** There are no version tags or packages of SubExpert; install from a checkout.
 
 **Which licence covers what.** The code in this repository is under Apache 2.0. The star catalogue files published as
 the separate `star-catalog-v1` release are dedicated to the public domain under

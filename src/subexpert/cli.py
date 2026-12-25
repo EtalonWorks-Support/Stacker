@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""``psf-stack``: calibrate and stack one target's raw frames into one linear master per filter."""
+"""``subexpert``: calibrate and stack one target's raw frames into one linear master per filter."""
 
 import argparse
 import contextlib

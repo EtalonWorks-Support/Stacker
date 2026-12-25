@@ -17,7 +17,7 @@
 import re
 from pathlib import PurePath
 
-from stacker import frames, nights
+from subexpert import frames, nights
 
 _NUMBER = re.compile(r"(\d+)(-\d+)?$")  # a frame's number at the end of its name, and what a copy of it was given
 _EXPOSURE_OR_BINNING = re.compile(r"_?\d+(\.\d+)?sec|_\d+x\d+(?=_|$)")

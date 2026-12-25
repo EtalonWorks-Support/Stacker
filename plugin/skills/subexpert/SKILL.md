@@ -1,12 +1,12 @@
 ---
-name: psf-stack
-description: Calibrate and stack raw monochrome astronomy frames (FITS lights, flats, darks, bias) into linear master images with the psf-stack command-line tool. Use when asked to stack, integrate or calibrate astrophotography or telescope frames, or to make masters from a night's lights.
+name: subexpert
+description: Calibrate and stack raw monochrome astronomy frames (FITS lights, flats, darks, bias) into linear master images with the EtalonWorks™ SubExpert command-line tool (subexpert). Use when asked to stack, integrate or calibrate astrophotography or telescope frames, or to make masters from a night's lights.
 license: Apache-2.0
 ---
 
-# Stacking with psf-stack
+# Stacking with EtalonWorks™ SubExpert
 
-`psf-stack` turns one target's raw monochrome lights into one linear master per filter, with variance, coverage and mask
+`subexpert` turns one target's raw monochrome lights into one linear master per filter, with variance, coverage and mask
 files and a JSON report. Stacking itself makes no network call and overwrites nothing.
 
 > This skill and the tool are a work in progress. Where this file and the tool's `--describe` or `--help` differ, trust
@@ -18,13 +18,13 @@ star table; dry run; run; read the result.
 ## 1. Get the tool
 
 ```bash
-psf-stack --describe     # inputs, settings, outputs and exit statuses as JSON; trust it over this file
+subexpert --describe     # inputs, settings, outputs and exit statuses as JSON; trust it over this file
 ```
 
 If the command is missing, ask the user before installing it (Python 3.11 or later):
 
 ```bash
-uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx install git+https://...
+uv tool install git+https://github.com/EtalonWorks-Support/SubExpert    # or: pipx install git+https://...
 ```
 
 ## 2. Find the inputs
@@ -62,7 +62,7 @@ another value to be better.
 | | Scientific | Pleasing pictures |
 | :-- | :-- | :-- |
 | `--sharpness` (narrower stars against noise) | 0, the default: the deepest master | 0.5. On one field it narrowed stars 5 to 10 % for 3 to 6 % more noise; 1 gave 8 to 18 % for 10 to 20 % more |
-| Star sizes between filters | leave alone | `--match-star-sizes` (closes about a third of the gap), then `psf-stack-match` for colour (below) |
+| Star sizes between filters | leave alone | `--match-star-sizes` (closes about a third of the gap), then `subexpert-match` for colour (below) |
 | `--autocrop` | only if a tool downstream needs no empty edges | yes |
 | `--drizzle` | only if `drizzle_advice` is above 1 (below) | the same; the gain is small |
 | `--local-normalization plane` | when the sky's gradient differs between nights (moonlight, another part of the sky) | the same. It is off by default; on one field without such trouble it changed almost nothing |
@@ -73,21 +73,21 @@ Colour matching, for pictures only. It blurs, so its files are not for measureme
 sharp:
 
 ```bash
-psf-stack-match --report masters/M_74_report.json --filters Red Green Blue --out matched
+subexpert-match --report masters/M_74_report.json --filters Red Green Blue --out matched
 ```
 
 ### Keep the project's history
 
-Every command records itself in `psf-stack-history.jsonl`, which only grows. Choose one project folder, put the outputs
+Every command records itself in `subexpert-history.jsonl`, which only grows. Choose one project folder, put the outputs
 inside it, and give `--project FOLDER` on the first command. Say why you chose as you did with `--note` on the command
 that acts on the choice: scientific or pleasing and the user's words for it, flats from another night or target, frames
 left in or out, a setting changed from its default. To add a note on its own, or to review what was done before (do this
 first in a project that has one):
 
 ```bash
-psf-stack-history PROJECT
-psf-stack-history PROJECT --show ID
-psf-stack-history PROJECT --add-note "The user asked for pleasing images: sharpness 0.5."
+subexpert-history PROJECT
+subexpert-history PROJECT --show ID
+subexpert-history PROJECT --add-note "The user asked for pleasing images: sharpness 0.5."
 ```
 
 ## 4. Calibration masters
@@ -96,13 +96,13 @@ Master bias, darks and flats are the starting point. If the user has them, give 
 calibration frames, build the masters once and use them for every target:
 
 ```bash
-psf-stack-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration --json
+subexpert-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration --json
 ```
 
 It writes `master_bias.fits`, a `master_dark_{exposure}s.fits` for each exposure and a `master_flat_{filter}.fits` for
 each filter; add `--nightly-flats` for one flat per filter and night. Then give `--flats calibration
 --darks calibration --bias calibration`. A master made by other software may lack headers the checks need: prefer to
-build from raw frames. (`--cache FOLDER` on `psf-stack` is another way: it keeps the masters a run builds.)
+build from raw frames. (`--cache FOLDER` on `subexpert` is another way: it keeps the masters a run builds.)
 
 - **Darks** should match the lights' exposure and temperature, and darks and bias the lights' gain, offset, binning and
   readout mode.
@@ -142,8 +142,8 @@ The plate solve needs the positions of stars around the target.
 take the band the target's `DEC` falls in (`s90`, `s60`, `s30`, `n00`, `n30`, `n60`, each 30 degrees up from the name):
 
 ```bash
-psf-stack-fetch --out stars --latitude 45 --json
-psf-stack-fetch --out stars --bands n30 --json
+subexpert-fetch --out stars --latitude 45 --json
+subexpert-fetch --out stars --bands n30 --json
 ```
 
 Then give `--catalogue stars`. All-sky use takes all six bands; the four a mid-latitude site can see are about 0.8 GB,
@@ -166,7 +166,7 @@ header; IRSA reports an error, such as too large a radius, as text in the file w
 ## 6. Dry run
 
 ```bash
-psf-stack --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
+subexpert --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
     --catalogue stars --out masters --dry-run --json
 ```
 
@@ -206,7 +206,7 @@ ask before stacking; otherwise carry on, and keep the same `--flats-for` flags f
 ## 7. Run
 
 ```bash
-psf-stack --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
+subexpert --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
     --catalogue stars --out masters --json
 ```
 
@@ -217,7 +217,7 @@ in step 3:
 - Satellite trails are looked for in every run. Where they matter, as in most work, add `--mask-trails` from the first
   run: it leaves out only the pixels of the trails found. (Without it, run again into a new `--out` folder and deliver
   that set.) `trails_passing` often fails a trail that is gone, because stars and
-  structure lie along it: look at one or two with `psf-stack-region` rather than rerunning to make them pass.
+  structure lie along it: look at one or two with `subexpert-region` rather than rerunning to make them pass.
 - Leave the rejection settings at their defaults unless the user asks; `--describe` lists them all.
 - Each frame's `fwhm_px`, `eccentricity` and `relative_snr` are in the report. To leave bad frames out, set
   `--max-fwhm` or `--max-eccentricity`; `excluded` then says which and why.
@@ -239,10 +239,16 @@ Standard output is one JSON object. Before saying the run went well, check:
 - `dark_warning` and `flat_warning`, where present (step 4).
 - Star widths come in three measures that do not agree with each other: each frame's `fwhm_px` (in the report),
   `star_size.fwhm_px` (stars on the finished master) and `drizzle_advice.fwhm_px` (the typical frame). Compare only like
-  with like. `psf-stack-match` reports a fourth, on the masters it reads. The noise figures of matched files are lower
+  with like. `subexpert-match` reports a fourth, on the masters it reads. The noise figures of matched files are lower
   because blurring correlates neighbouring pixels, not because anything was gained: do not quote them as depth.
 
 Tell the user where the masters and the report are, and what was left out.
+
+## Feedback
+
+When the tool fails in a way that looks like its own fault, or the user wants something it does not do, offer to draft a
+GitHub issue for them: <https://github.com/EtalonWorks-Support/SubExpert/issues/new/choose> has a short form for a bug, a feature request and other feedback. Do not file one
+without their word, and put no file paths, places or names of theirs in it that they have not agreed to.
 
 ## Exit statuses
 
@@ -262,7 +268,7 @@ If an output exists, choose a new `--out` folder; delete old results only if the
 ## Limits to tell the user about
 
 Monochrome cameras only; no blind solving; tested on one telescope and camera; see
-<https://github.com/EtalonWorks-Support/Stacker#limits-today> for how precise the sky coordinates can be expected to be.
+<https://github.com/EtalonWorks-Support/SubExpert#limits-today> for how precise the sky coordinates can be expected to be.
 
 ## Listed outliers
 
@@ -278,12 +284,12 @@ group that stays at one place, or lies along the frame's edge, is usually a star
 
 ## Looking at a piece of an image
 
-You cannot read FITS directly. `psf-stack-region` writes a square of a frame or master as a PNG you can view, with
+You cannot read FITS directly. `subexpert-region` writes a square of a frame or master as a PNG you can view, with
 statistics as JSON. The square is 16 to 1024 px: there is no preview of a whole frame. Use it to check a master, or to look into a listed outlier before deciding about it:
 
 ```bash
-psf-stack-region --image masters/M_74_Lum.fits --pixel 2000 1500 --size 128 --out look --json
-psf-stack-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
+subexpert-region --image masters/M_74_Lum.fits --pixel 2000 1500 --size 128 --out look --json
+subexpert-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
 ```
 
 - View the `picture` file (and `comparison`, the same sky from every frame; its panels are listed in order, the master
@@ -294,7 +300,7 @@ psf-stack-region --report masters/M_74_report.json --item Lum-3-3833-2661 --comp
 - Frame panels of a comparison are raw frames (ADU, not calibrated) resampled to the master's grid; the master is in
   ADU/65535.
 - Write each look to a new `--out` folder, or to one that does not hold its files; nothing is overwritten.
-- `std` and `robust_sigma` include galaxies, nebulae and stars. For noise quote `noise_from_variance` (a psf-stack
+- `std` and `robust_sigma` include galaxies, nebulae and stars. For noise quote `noise_from_variance` (a subexpert
   master), of the same block; the report's `median_noise` is a whole-image figure.
 - A `psf` with a `caution` rests on few or disagreeing stars: say so, or take a larger `--size`. The default 64 px often
   holds too few stars; 512 or more usually holds enough.

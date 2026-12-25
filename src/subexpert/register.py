@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from stacker.stars import sky_level
+from subexpert.stars import sky_level
 
 _VOTE_STARS = 100
 _VOTE_BIN = 8.0

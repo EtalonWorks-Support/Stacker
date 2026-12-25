@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""psf-stack-region: a piece of a frame or master as a picture and statistics that an agent can read.
+"""subexpert-region: a piece of a frame or master as a picture and statistics that an agent can read.
 
 The statistics come in two blocks of the same fields: ``region``, of the extracted pixels only, and ``whole_image``, of
 the whole image they were cut from. All are of the unstretched pixels."""
@@ -42,7 +42,7 @@ _LISTED = 10            # sources in the printed result; all are in the file
 _MIN_STARS = 3          # fewer give no point spread function
 _FEW_STARS = 10         # fewer, or widths that disagree by a tenth, and the result carries a caution
 _ALL_STARS = 10 ** 7    # no cap on the stars measured
-_MASTER = "adu/65535"   # the BUNIT of a psf-stack master
+_MASTER = "adu/65535"   # the BUNIT of a subexpert master
 _ANGLE = "angle_deg is of the long axis, from +x towards +y of the image array (clockwise as the picture shows it)"
 _NOTES = {"scatter": "std and robust_sigma include stars and structure: they are noise only over blank sky; "
                     "noise_from_variance, where there is a variance file, is the noise the stack predicts",

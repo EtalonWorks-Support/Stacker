@@ -15,8 +15,8 @@
 """The tool's names, written here alone. A rename changes them here, in pyproject.toml's entry points and in the
 README."""
 
-PRODUCT = "Stacker"
-COMMAND = "psf-stack"
+PRODUCT = "SubExpert"
+COMMAND = "subexpert"
 FETCH = f"{COMMAND}-fetch"
 REGION = f"{COMMAND}-region"
 MATCH = f"{COMMAND}-match"

@@ -1,0 +1,10 @@
+name: Feedback
+description: Anything else: what works well, what is confusing
+labels: [feedback]
+body:
+  - type: textarea
+    attributes:
+      label: Your feedback
+      description: What you tried and what you thought of it
+    validations:
+      required: true

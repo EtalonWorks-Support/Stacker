@@ -8,7 +8,7 @@ subexpert ... --dry-run --json   # the checks a run makes, what it would write, 
 subexpert ... --json             # one JSON object on standard output; progress on standard error
 ```
 
-With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, then the listed differences between frames (`outliers`: counts, how many were removed, and the five strongest), then the astrometry (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames, outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs. A failure is `{"status": "error", "code": ..., "message": ...}`, and the exit status says which kind it was, with or without `--json`:
+With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, then the listed differences between frames (`outliers`: counts, how many were removed, and the five strongest), then the astrometry (with its `warning`), the lights left out and the report's path. With `--xisf`, each filter also has `xisf`, the paths of the XISF copies. A dry run adds `"dry_run": true` and lists frames, outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs. A failure is `{"status": "error", "code": ..., "message": ...}`, and the exit status says which kind it was, with or without `--json`:
 
 | Exit status | Code | Meaning |
 | --: | :-- | :-- |
@@ -19,7 +19,7 @@ With `--json` a success is `{"status": "ok", ...}`: for each filter the master's
 | 4 | `astrometry` | the star table cannot be used, or no plate solution is firmly supported |
 | 5 | `settings` | a tuning input or the `--config` file cannot be used |
 | 6 | `header` | a FITS header that is needed is missing |
-| 7 | `io` | a file or folder cannot be read or written, or is not a FITS file |
+| 7 | `io` | a file or folder cannot be read or written, or is not a FITS or XISF file |
 
 A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say whether frames will register or the field will plate-solve.
 

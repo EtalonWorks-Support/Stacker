@@ -37,6 +37,8 @@ A master is linear: it looks almost black until it is stretched. `subexpert-stre
 subexpert-stretch --image masters/My_target_Ha.fits --out stretched/
 ```
 
+The image may be FITS or XISF. In a floating point XISF, a pixel of exactly 0 is taken to have no data.
+
 For each image it writes a 32-bit float FITS from 0 to 1 (`_stretched.fits`, which keeps the sky coordinates), a 16-bit grey PNG (first row is image row 0) and a `_stretched.json` with the values and checks. Black and the curve are worked out from the image: black is `--shadows` noise levels (default 2.8) below the darkest sky, and the sky comes out at the `--target` grey (default 0.25). `--curve mtf` (default, the midtones transfer function) shows faint signal most; `--curve asinh` keeps bright cores and star shapes better. Each file is stretched on its own; `--link` gives all the files one curve, which keeps their relative brightness (no colour combination is done). Gradients are not removed, and a stretched image is not for measurement.
 
 The report passes or fails four checks: at most 0.5% of covered pixels clipped to black, at most 0.01% made pure white that were not the brightest, the sky within 0.005 of the target, and every value from 0 to 1. A failed check is a warning; the files are written. It also gives `black_clipped_fraction`, `bright_fraction`, `bright_tail` (how far the brightest pixels stand above the bright ones: 3 or more says there are compact bright things, which stars alone can cause) and the star width before and after.

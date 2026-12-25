@@ -27,11 +27,15 @@ If the command is missing, ask the user before installing it (Python 3.11 or lat
 uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx install git+https://...
 ```
 
+To update an install, ask first, then run `uv tool install --reinstall git+https://github.com/EtalonWorks-Support/Stacker`
+(with pipx: `pipx install --force git+https://github.com/EtalonWorks-Support/Stacker`).
+An install made before XISF support was added needs this to get lz4 and zstandard.
+
 ## 2. Find the inputs
 
 - Lights, flats, darks and bias are FITS or XISF files. Read their headers to sort them; do not guess from file names. For
-  one line per FITS file, which needs nothing installed (an XISF file begins with XML holding the same keywords as
-  `FITSKeyword` elements):
+  one line per FITS file, which needs nothing installed (an XISF file has an XML header near its start, holding the keywords as
+  `FITSKeyword` elements; some software states a value only as a `Property`):
 
   ```bash
   for f in FOLDER/*.fit*; do
@@ -254,7 +258,7 @@ without their word, and put no file paths, places or names of theirs in it that 
 
 ## XISF
 
-`.xisf` frames and calibration masters are read wherever FITS files are. Add `--xisf` to `subexpert` or
+`subexpert`, `subexpert-masters` and `subexpert-stretch` read `.xisf` files; `subexpert-match` and `subexpert-region` do not. Add `--xisf` to `subexpert` or
 `subexpert-masters` when the user will process the masters further in software that wants XISF: each master (and its
 autocrop and drizzle images) is then also written as `.xisf` beside the FITS file, still linear, with 0 where no frame
 covers. The variance, coverage and mask files stay FITS.
@@ -295,7 +299,7 @@ If an output exists, choose a new `--out` folder; delete old results only if the
 ## Limits to tell the user about
 
 Monochrome cameras only; no blind solving; tested on one telescope and camera; see
-<https://github.com/EtalonWorks-Support/Stacker#limits-today> for how precise the sky coordinates can be expected to be.
+<https://github.com/EtalonWorks-Support/Stacker/blob/main/docs/plate-solving.md> for how precise the sky coordinates can be expected to be.
 
 ## Listed outliers
 
@@ -311,7 +315,7 @@ group that stays at one place, or lies along the frame's edge, is usually a star
 
 ## Looking at a piece of an image
 
-You cannot read FITS directly, and `subexpert-region` and `subexpert-match` read FITS only, not XISF. `subexpert-region` writes a square of a frame or master as a PNG you can view, with
+You cannot read FITS directly, and `subexpert-region` and `subexpert-match` read FITS only, so `subexpert-region --compare` does not work where the lights are XISF. `subexpert-region` writes a square of a frame or master as a PNG you can view, with
 statistics as JSON. The square is 16 to 1024 px: there is no preview of a whole frame. Use it to check a master, or to look into a listed outlier before deciding about it:
 
 ```bash

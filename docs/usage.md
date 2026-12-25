@@ -42,4 +42,12 @@ The headers give the units (`BUNIT`), the summed exposure of the frames combined
 
 It also writes `{object}_outliers.json` ([differences between frames](trails-and-differences.md)) and adds to the [history](history.md).
 
+## XISF
+
+Lights, flats, darks, bias and ready-made calibration masters may be `.xisf` files wherever FITS files may be; their FITS keywords are read as a FITS header's are. A calibration master made by other software has to carry the camera headers the lights carry, as one in FITS does. Only single-file (monolithic) XISF is read, and of it only the first image, compressed or not, which must be monochrome. An `.xisf` file beside a FITS file of the same name (apart from the extension), whether found in a folder or named on the command line with it, is taken to be its copy and is passed over.
+
+`--xisf`, on `subexpert` and `subexpert-masters`, also writes each master as XISF beside the FITS file, for further processing elsewhere. It does this for the master and its autocrop and drizzle images, and for calibration masters; the variance, coverage, mask and weight files stay FITS. The copy is linear, 32-bit float, unscaled, with the same keywords. Where no frame covers, it holds 0 in place of NaN. It states its range as 0 to 1; a few bright star cores of a master can be above 1, and they are written as they are. The copy of a master flat is scaled to lie within 0 to 1, and an XISF master flat given to a run is brought to a mean of 1.
+
+`subexpert-stretch` reads XISF images too ([after stacking](after-stacking.md)). `subexpert-match` and `subexpert-region` read FITS only, so `subexpert-region --compare` does not work where the lights are XISF.
+
 [All documentation](index.md)

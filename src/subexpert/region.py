@@ -513,6 +513,7 @@ def main(argv=None) -> int:
     with history.recorded(history.locate(args.out, args.project), REGION,
                           sys.argv[1:] if argv is None else argv, args.note) as record:
         args.record = record
+        record["settings"] = {k: v for k, v in vars(args).items() if k not in ("record", "describe")}
         record["exit"] = _run(args)
     return record["exit"]
 

@@ -35,7 +35,11 @@ def locate(out, project=None) -> Path:
     if project is not None:
         return Path(project) / NAME
     out = Path(out)
+    # a history in the home folder or at the root speaks for that folder alone, not for all below it
+    ends = {Path.home().absolute(), Path(out.absolute().anchor)}
     for folder in (out.absolute(), *out.absolute().parents):
+        if folder != out.absolute() and folder in ends:
+            break
         if (folder / NAME).is_file():
             return folder / NAME
     return out / NAME

@@ -1,5 +1,5 @@
 name: Feedback
-description: Anything else: what works well, what is confusing
+description: "Anything else: what works well, what is confusing"
 labels: [feedback]
 body:
   - type: textarea

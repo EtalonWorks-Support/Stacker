@@ -692,11 +692,12 @@ def _flat_nights(found: _Inputs, name: str) -> dict:
     return out
 
 
-def _light_ranges(found: _Inputs, name: str) -> list:
+def _light_ranges(found: _Inputs, name: str, stacked=None) -> list:
     """For each night of one filter's lights: the files, how they were taken, and the files of the flats they take."""
     by_night: dict = {}
     for frame in found.lights[name]:
-        by_night.setdefault(nights.night(frame.header) or "undated", []).append(frame)
+        if stacked is None or str(frame.path) in stacked:  # a run speaks of what it stacked, not of what it was given
+            by_night.setdefault(nights.night(frame.header) or "undated", []).append(frame)
     asked = [f for f in found.all_lights if f.filter_name == name]
     of_filter = [f for f in found.flat_frames if f.filter_name == name]
     out = []
@@ -706,8 +707,8 @@ def _light_ranges(found: _Inputs, name: str) -> list:
         for flat in of_filter:
             if flat.path in taken:
                 sets.setdefault(found.set_of[flat.path], []).append(flat)
-        out.append({"night": night, **flatsets.span(members, asked), **flatsets.camera(members),
-                    "flats": [{"set": of, **flatsets.span(sets[of], of_filter)} for of in sorted(sets)]})
+        out.append({"night": night, **flatsets.span(members, asked, found.all_lights), **flatsets.camera(members),
+                    "flats": [{"set": of, **flatsets.span(sets[of], of_filter, found.flat_frames)} for of in sorted(sets)]})
     return out
 
 
@@ -783,7 +784,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         order = {name: i for i, name in enumerate(by_filter)}
         for name, by_night in flats_by_filter.items():
             for flat_night, paths in by_night.items():
-                label = f"flat {_safe(name)}" + (f" {flat_night}" if flat_night else "")
+                label = f"flat {_safe(name)}" + (f" {_safe(flat_night)}" if flat_night else "")
                 flat = kept.master(label, cache.fingerprint(paths, bias_key),
                                    partial(calibrate.master_flat, paths, bias_master, scratch=temporary))
                 np.save(temporary / _flat_file(order[name], flat_night), flat)
@@ -912,7 +913,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 **({"flat_nights": _flat_nights(found, name), "flat_warning": found.flat_warnings[name]}
                    if name in found.flat_warnings else {}),
                 **({"dark_warning": dark_warnings[name]} if name in dark_warnings else {}),
-                "light_ranges": _light_ranges(found, name),
+                "light_ranges": _light_ranges(found, name, {str(frame.raw.path) for frame, _ in registered}),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
                  **({"dark_exposure_s": frame.dark_exposure,

@@ -41,6 +41,7 @@ _CELL = 64          # px: the sky is read from the medians of cells this size
 _LAG = 8            # px apart: the noise is read from differences of pixels this far apart
 _STRIP = 256        # rows worked at a time
 _BRIGHT = 0.9
+_WIDTH_FROM = (4200, 6300)  # rows and columns star widths are read from
 _MARKS = {"black_clipped": 0.005, "saturated": 0.0001, "sky_on_target": 0.005}
 _EXITS = {"ok": (0, "done; a failed check is a warning, and the files are written"), "internal": (1, "anything unforeseen"),
           "usage": (2, "the command line cannot be read"),
@@ -70,7 +71,7 @@ def apply(solved: dict, x: np.ndarray) -> np.ndarray:
 
 def solve(curve: str, x0: float, target: float) -> dict:
     """The curve of one kind that takes ``x0`` to ``target``; a straight line where ``x0`` is there already."""
-    if x0 >= target:
+    if not 0 < x0 < target:  # a sky at black cannot be lifted by either curve
         return {"curve": "linear"}
     if curve == "mtf":
         return {"curve": "mtf", "midtones": _mtf(x0, target)}
@@ -188,7 +189,7 @@ def _write(path: Path, m: dict, black: float, white: float, solved: dict, fits_o
     head["BITPIX"], head["NAXIS"] = -32, 2
     head.set("NAXIS1", nx, after="NAXIS")
     head.set("NAXIS2", ny, after="NAXIS1")
-    clipped = saturated = bright = covered_count = finite_count = missing = 0
+    clipped = saturated = bright = covered_count = finite_count = missing = outside = 0
     sample = []
     packer = zlib.compressobj(6)
     stream = fits.StreamingHDU(fits_out, head)
@@ -199,7 +200,9 @@ def _write(path: Path, m: dict, black: float, white: float, solved: dict, fits_o
             for top, strip in _strips(hdul[0].data):
                 finite = np.isfinite(strip)
                 x = np.clip((strip.astype(float) - black) / (white - black), 0, 1)  # in double, so no order is lost
-                result = np.clip(apply(solved, np.where(finite, x, 0.0)), 0, 1).astype(np.float32)
+                result = apply(solved, np.where(finite, x, 0.0))
+                outside += int(np.count_nonzero(~((result >= 0) & (result <= 1 + 1e-9))))  # NaN too
+                result = np.clip(result, 0, 1).astype(np.float32)
                 covered = finite if m["covered"] is None else finite & m["covered"][top:top + _STRIP]
                 clipped += int(np.count_nonzero(covered & (strip <= black)))
                 saturated += int(np.count_nonzero(finite & (result >= 1) & (strip < m["max"])))
@@ -221,11 +224,15 @@ def _write(path: Path, m: dict, black: float, white: float, solved: dict, fits_o
     faint, high = (float(v) - m["sky"] for v in np.percentile(values, [99.9, 99.99]))
     return {"black_clipped_fraction": clipped / covered_count, "saturated_fraction": saturated / finite_count,
             "bright_fraction": bright / finite_count, "bright_tail": round(high / faint, 2) if faint > 0 else None,
-            "pixels_without_data": missing}
+            "pixels_without_data": missing, "pixels_out_of_range": outside}
 
 
 def _star_width(path: Path) -> float | None:
-    data = fits.getdata(path).astype(np.float32)
+    """The median star width, from the middle of a large image: the whole of a drizzled one would not fit the memory."""
+    with fits.open(path, memmap=True) as hdul:
+        ny, nx = hdul[0].data.shape
+        top, left = max(ny - _WIDTH_FROM[0], 0) // 2, max(nx - _WIDTH_FROM[1], 0) // 2
+        data = np.array(hdul[0].data[top:top + _WIDTH_FROM[0], left:left + _WIDTH_FROM[1]], np.float32)
     found = stars.detect(np.nan_to_num(data, nan=float(np.nanmedian(data[::4, ::4]))))
     return round(float(np.median(found.fwhm)), 3) if len(found.fwhm) else None
 
@@ -259,7 +266,8 @@ def run(*, images, out, chosen: dict) -> dict:
             off = abs(float(apply(solved, np.array([x0]))[0]) - chosen["target"])
             checks = {"black_clipped": numbers["black_clipped_fraction"] <= _MARKS["black_clipped"],
                       "saturated": numbers["saturated_fraction"] <= _MARKS["saturated"],
-                      "sky_on_target": None if linear else off <= _MARKS["sky_on_target"], "range": True}
+                      "sky_on_target": None if linear else off <= _MARKS["sky_on_target"],
+                      "range": numbers["pixels_out_of_range"] == 0}
             report = {"image": str(path), "files": [str(t) for t in final], "solved": solved, "black": black,
                       "white": white, "sky": m["sky"], "low": m["low"], "noise": m["noise"], **numbers,
                       "star_width_px": {"before": _star_width(path), "after": _star_width(partial[0])},

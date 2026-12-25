@@ -275,16 +275,17 @@ data tested so far `noise-model` did better, so it is the one to use.
 
 ## The project's history
 
-Every command records what it did in `subexpert-history.jsonl`, one line when it starts and one when it ends, and only
+Every command that works on your frames or masters records what it did in `subexpert-history.jsonl`, one line when it starts and one when it ends, and only
 ever adds to it: you can go back and see how a dataset was processed. An entry holds the time, the tool's version, the
-command line, every setting with its default or chosen value, the frames used, the lights left out and why, which flats
+command line, the settings with their default or chosen values, the frames used, the lights left out and why, which flats
 went with which night's lights, the files written, the warnings, and whether it finished, failed or was stopped. A
 command that was killed shows as one that did not finish. `--note TEXT` (again for more) keeps why something was done:
 that the images are for measurement, or why flats of another night were taken.
 
 The history of a command is the nearest one in its output folder or above it, or a new one in the output folder. For a
 project with several output folders, give `--project FOLDER` the first time; later commands writing inside it find it.
-`--dry-run` changes nothing and records nothing.
+`--dry-run` changes nothing and records nothing, and neither does fetching the star catalogue. A history in your home
+folder is not taken up by the folders below it.
 
 ```bash
 subexpert-history my-project                 # every entry, oldest first

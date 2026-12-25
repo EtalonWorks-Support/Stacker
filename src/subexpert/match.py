@@ -579,6 +579,7 @@ def main(argv=None) -> int:
     with history.recorded(history.locate(args.out, args.project), MATCH,
                           sys.argv[1:] if argv is None else argv, args.note) as record:
         args.record = record
+        record["settings"] = {k: v for k, v in vars(args).items() if k not in ("record", "describe")}
         record["exit"] = _run(args)
     return record["exit"]
 
@@ -594,7 +595,9 @@ def _run(args) -> int:
     except Exception as error:  # noqa: BLE001 - --json answers with its one object whatever goes wrong
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
     args.record.update(inputs={"report": args.report, "filters": args.filters}, target=result["target"],
-                       warnings=[result["warning"]], outputs=[result["report"]])
+                       warnings=[result["warning"]],
+                       outputs=[result["report"], *sorted(str(p) for p in Path(args.out).glob(
+                           f"{pipeline._safe(result['object'])}_*_matched*.fits"))])
     print(json.dumps({"status": "ok", **result}) if args.json else _summary(result))
     return 0
 

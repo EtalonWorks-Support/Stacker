@@ -78,7 +78,7 @@ subexpert-match --report masters/M_74_report.json --filters Red Green Blue --out
 
 ### Keep the project's history
 
-Every command records itself in `subexpert-history.jsonl`, which only grows. Choose one project folder, put the outputs
+Every command that works on frames or masters records itself in `subexpert-history.jsonl`, which only grows. Choose one project folder, put the outputs
 inside it, and give `--project FOLDER` on the first command. Say why you chose as you did with `--note` on the command
 that acts on the choice: scientific or pleasing and the user's words for it, flats from another night or target, frames
 left in or out, a setting changed from its default. To add a note on its own, or to review what was done before (do this
@@ -200,7 +200,8 @@ and show one table for each filter, made from that dry run's `light_ranges`:
 
 One row for each night of lights (nights in a row that take the same flats may share one), and one for each set of
 flats it takes. Under the table, list every range's `not_taken` files and `missing_numbers`, so that no range reads as
-whole when it is not. Say why you chose each set, and what you could not tell. If more than one choice is reasonable,
+whole when it is not. A run can leave out more frames than the dry run knew of (no registration, `max_fwhm`,
+`min_weight`): afterwards, check `excluded` and the report's `light_ranges`, and give the table again if it changed. Say why you chose each set, and what you could not tell. If more than one choice is reasonable,
 ask before stacking; otherwise carry on, and keep the same `--flats-for` flags for the run.
 
 ## 7. Run

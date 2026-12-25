@@ -245,7 +245,11 @@ def _done(report: dict, out) -> dict:
         warnings.append(f"not checked, no header: {', '.join(report['calibration_match']['not_checked'])}")
     used = report["inputs"]
     lights = {name: [frame["file"] for frame in found["frames"]] for name, found in filters.items()}
-    written = [str(Path(out) / Path(found["master"]).name) for found in filters.values()]
+    written = [str(path) for found in filters.values() for stem in [Path(found["master"]).stem]
+               for kind in ("", "_variance", "_coverage", "_mask", "_autocrop", "_drizzle", "_drizzle_weight")
+               if (path := Path(out) / f"{stem}{kind}.fits").is_file()]
+    if (listed := pipeline.outliers_path(out, report["object"])).is_file():
+        written.append(str(listed))
     return {"inputs": {**{k: v for k, v in used.items() if k != "flats_taken"}, "lights": lights},
             "flats": used["flats_taken"],
             "excluded": report["excluded"], "warnings": warnings,

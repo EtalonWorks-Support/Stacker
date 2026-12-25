@@ -19,6 +19,7 @@ import math
 import multiprocessing
 import os
 import re
+import statistics
 import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
@@ -38,6 +39,9 @@ from .publishing import publish_all
 from .settings import Settings
 
 _PROBES = 3  # frames per filter examined to choose the reference filter
+# scaled darks: warn beyond what was tested, and leave out a light this far from every dark's temperature
+_WARN_FACTOR = (0.5, 2.0)
+_WARN_APART, _MOST_APART = 5.0, 10.0  # C
 _MIN_FRAMES = 3
 _WORKERS = 4
 _LIGHT_NUMBERS = ("RA", "DEC", "SCALE", "ANGLE", "EGAIN", "EXPOSURE")   # headers every light must carry
@@ -68,6 +72,72 @@ class _Frame:
     raw: frames.RawFrame
     calibrated: Path
     stars: stars.Stars
+    dark_exposure: float = 0.0       # of the dark this light took
+    dark_factor: float | None = None  # what that dark's current was multiplied by; None: used as it is
+    dark_from_ratio: bool = False    # the factor is the exposures', there being too few hot pixels to measure it
+
+
+def choose_dark(exposure: float, temperature: float | None, darks: dict, tolerance: float) -> float:
+    """Which of ``darks`` (exposure -> sensor temperature) a light takes: one at its temperature before one that is
+    not; then its own exposure, else the nearest longer, else the longest."""
+    def rank(of):
+        apart = _apart(temperature, darks[of])
+        return apart if apart > tolerance else 0.0, darks[of] is None, of < exposure, abs(of - exposure)
+
+    return min(darks, key=rank)
+
+
+def _apart(one: float | None, other: float | None) -> float:
+    """Degrees between two sensor temperatures, 0 where either is not recorded."""
+    return 0.0 if one is None or other is None else abs(one - other)
+
+
+def _temperature(frame) -> float | None:
+    return float(frame.header["CCD-TEMP"]) if "CCD-TEMP" in frame.header else None
+
+
+def _factor_from(frame) -> str:
+    if frame.dark_factor is None:
+        return "not scaled"
+    return "exposure ratio" if frame.dark_from_ratio else "hot pixels"
+
+
+def _hot_file(temporary: Path, frame) -> str:
+    """The map of the hot pixels of the dark that ``frame`` took."""
+    return str(temporary / f"hot_{frame.dark_exposure:g}.npy")
+
+
+def _job(found, order: dict, name: str, frame, calibrated: Path) -> tuple:
+    """What a worker needs to calibrate one light."""
+    exposure, source = float(frame.header["EXPOSURE"]), found.dark_of[frame.path]
+    scale = None
+    if frame.path in found.scaled:
+        same = _apart(_temperature(frame), found.dark_temperature[source]) <= found.tolerance
+        scale = (exposure, same)
+    return str(frame.path), _flat_file(order[name], found.flat_of[frame.path]), str(calibrated), source, scale
+
+
+def _dark_warning(members: list[_Frame], dark_temperature: dict) -> str | None:
+    """What a reader should know about the darks that were scaled for one filter's lights."""
+    scaled = [f for f in members if f.dark_factor is not None]
+    said = []
+    up = [f for f in scaled if f.dark_exposure < float(f.raw.header["EXPOSURE"])]
+    if up:
+        sources = ", ".join(f"{e:g} s" for e in sorted({f.dark_exposure for f in up}))
+        said.append(f"{len(up)} lights took a dark scaled up from a shorter one ({sources}), which also scales up its noise")
+    low, high = _WARN_FACTOR
+    far = [f.dark_factor for f in scaled if not low <= f.dark_factor <= high]
+    if far:
+        said.append(f"{len(far)} lights took a factor outside {low:g} to {high:g} "
+                    f"({min(far):.2f} to {max(far):.2f}), beyond what was tested")
+    warm = [d for f in scaled if (d := _apart(_temperature(f.raw), dark_temperature[f.dark_exposure])) > _WARN_APART]
+    if warm:
+        said.append(f"{len(warm)} lights are up to {max(warm):.1f} C from their dark's temperature, which has been "
+                    "tested only on simulated darks")
+    guessed = sum(f.dark_from_ratio for f in scaled)
+    if guessed:
+        said.append(f"{guessed} lights took the ratio of the exposures: too few hot pixels to measure the factor")
+    return "; ".join(said) or None
 
 
 def _safe(name: str) -> str:
@@ -98,7 +168,7 @@ def _start_method() -> str:
 
 def _calibrate_one(job, masters_dir: str):
     """Calibrate one light into a temporary file and detect its stars."""
-    path, flat_name, calibrated, exposure = job
+    path, flat_name, calibrated, exposure, scaling = job
     masters = Path(masters_dir)
     dark = np.load(masters / f"dark_{exposure:g}.npy", mmap_mode="r")
     hot = np.load(masters / f"hot_{exposure:g}.npy", mmap_mode="r")
@@ -106,14 +176,26 @@ def _calibrate_one(job, masters_dir: str):
     raw = frames.read_raw(path)
     np.save(_saturated_path(calibrated), binary_dilation(raw >= stars.SATURATED * frames.FULL_SCALE,
                                                          structure=np.ones((3, 3), bool)))
-    image = calibrate.calibrate_light(frames.to_unit(raw), dark, flat)
+    light = frames.to_unit(raw)
+    factor, from_ratio = None, False
+    if scaling is not None:
+        bias = np.load(masters / "bias.npy", mmap_mode="r")
+        factor = calibrate.dark_factor(light, dark, bias)
+        if factor is None:
+            light_exposure, same_temperature = scaling
+            if not same_temperature:
+                raise StackError(f"{path}: too few hot pixels to measure the dark's factor, and no dark is at this "
+                                 "light's temperature")
+            factor, from_ratio = light_exposure / exposure, True
+        dark = bias + np.float32(factor) * (dark - bias)
+    image = calibrate.calibrate_light(light, dark, flat)
     image = calibrate.correct_hot_pixels(image, hot)
     np.save(calibrated, image)
-    return stars.resolved(stars.detect(image))
+    return stars.resolved(stars.detect(image)), factor, from_ratio
 
 
-def _warp_one(job, stack_path: str, flags_path: str, hot_path: str, shape, keep_calibrated: bool = False):
-    index, calibrated, transform = job
+def _warp_one(job, stack_path: str, flags_path: str, shape, keep_calibrated: bool = False):
+    index, calibrated, transform, hot_path = job
     stack = np.load(stack_path, mmap_mode="r+")
     stack[index] = register.warp(np.load(calibrated), transform, shape)
     stack.flush()
@@ -191,16 +273,16 @@ def _best(candidates: list[_Frame]) -> _Frame:
     return min(rich, key=lambda f: float(np.median(f.stars.fwhm)) if len(f.stars.x) else math.inf)
 
 
-def _richest(by_filter, flat_of, order, temporary: Path, pool) -> str:
+def _richest(found, order, temporary: Path, pool) -> str:
     """The filter whose frames show the most stars, judged from a few frames spread over each."""
     jobs, names = [], []
-    for k, (name, found) in enumerate(by_filter.items()):
-        for i in sorted({int(n) for n in np.linspace(0, len(found) - 1, _PROBES)}):
-            jobs.append((str(found[i].path), _flat_file(order[name], flat_of[found[i].path]),
-                         str(temporary / f"probe_{k}_{i}.npy"), float(found[i].header["EXPOSURE"])))
+    for k, (name, members) in enumerate(found.lights.items()):
+        for i in sorted({int(n) for n in np.linspace(0, len(members) - 1, _PROBES)}):
+            jobs.append(_job(found, order, name, members[i], temporary / f"probe_{k}_{i}.npy"))
             names.append(name)
     best = {}
-    for job, name, detected in zip(jobs, names, pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)):
+    for job, name, (detected, *_) in zip(jobs, names,
+                                         pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)):
         best[name] = max(best.get(name, 0), len(detected.x))
         os.remove(job[2])
         os.remove(_saturated_path(job[2]))
@@ -242,6 +324,10 @@ class _Inputs:
     flat_of: dict         # light path -> the flat night it takes
     darks: dict           # exposure -> paths
     bias: list
+    dark_of: dict         # light path -> the exposure of the dark it takes
+    scaled: set           # paths of the lights whose dark is scaled
+    dark_temperature: dict  # exposure -> sensor temperature of those darks, or None
+    tolerance: float
     excluded: list        # lights left out, with the reason
     flat_warnings: dict   # filter -> the nights without flats of their own
     checked: list         # headers the calibration frames were matched to the lights on
@@ -330,6 +416,42 @@ def _check_temperature(science, darks, bias, tolerance):
     return kept, excluded
 
 
+def _scaled_darks(science, offered: dict, tolerance):
+    """For ``--scale-darks``: the lights that can be calibrated, the dark each takes, those whose dark is scaled, the
+    darks' temperatures, and the lights left out. ``offered`` holds every dark frame by its exposure."""
+    # darks of other camera settings are not candidates; with none left, all stay, for the camera check to refuse
+    settings_of = {key: {_value(f.header, key) for f in science} for key in _CAMERA_KEYS}
+    usable = {e: matching for e, members in offered.items()
+              if (matching := [f for f in members
+                               if all(_value(f.header, key) in values for key, values in settings_of.items())])}
+    temperature = {}
+    for exposure, members in (usable or offered).items():
+        found = [_temperature(f) for f in members if _temperature(f) is not None]
+        temperature[exposure] = float(np.median(found)) if found else None
+    kept, dark_of, scaled, excluded = [], {}, set(), []
+    for frame in science:
+        own, at = float(frame.header["EXPOSURE"]), _temperature(frame)
+        source = choose_dark(own, at, temperature, tolerance)
+        apart = _apart(at, temperature[source])
+        if apart > _MOST_APART:
+            excluded.append({"file": str(frame.path),
+                             "reason": f"sensor at {at:.1f} C, darks at {temperature[source]:.1f} C: more than "
+                                       f"{_MOST_APART:g} C apart"})
+            continue
+        kept.append(frame)
+        dark_of[frame.path] = source
+        if source != own or apart > tolerance:
+            scaled.add(frame.path)
+    if not kept:
+        raise StackError(f"no light is within {_MOST_APART:g} C of a dark's temperature")
+    used = {e: (usable or offered)[e] for e in sorted(set(dark_of.values()))}
+    for exposure, members in used.items():
+        found = [_temperature(f) for f in members if _temperature(f) is not None]
+        if found and max(_apart(t, temperature[exposure]) for t in found) > tolerance:
+            raise StackError(f"the {exposure:g} s darks are not all at one temperature")
+    return kept, dark_of, scaled, {e: temperature[e] for e in used}, excluded, used
+
+
 def _raw_or_master(raw: list, built: list, what: str) -> list:
     """The raw frames of one calibration set, or the one master given in their place."""
     if raw and built:
@@ -339,7 +461,7 @@ def _raw_or_master(raw: list, built: list, what: str) -> list:
     return raw or built
 
 
-def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flats=False) -> _Inputs:
+def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flats=False, scale_darks=False) -> _Inputs:
     science = frames.scan(lights, imagetyp="LIGHT", obj=obj)
     if not science:
         raise StackError(f"no lights of {obj!r}")
@@ -347,26 +469,54 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     wanted = {float(f.header["EXPOSURE"]) for f in science}
     all_darks, dark_masters = frames.scan(darks, imagetyp="DARK"), frames.scan(darks, imagetyp="MASTER DARK")
     _exposures([*all_darks, *dark_masters])
-    dark_frames = []
-    for exposure in sorted(wanted):
-        raw, built = ([f for f in found if float(f.header["EXPOSURE"]) == exposure]
-                      for found in (all_darks, dark_masters))
-        dark_frames += _raw_or_master(raw, built, f"{exposure:g} s darks")
-    missing = sorted(wanted - {float(f.header["EXPOSURE"]) for f in dark_frames})
-    if missing:
-        raise StackError(f"no darks of {', '.join(f'{e:g} s' for e in missing)}")
+    offered = {}
+    for frame in (*all_darks, *dark_masters):
+        offered.setdefault(float(frame.header["EXPOSURE"]), []).append(frame)
+
+    def darks_of(exposure, members):
+        """The raw darks of one exposure among ``members``, or their master."""
+        of = {f.path for f in members}
+        raw, built = ([f for f in found if f.path in of] for found in (all_darks, dark_masters))
+        return _raw_or_master(raw, built, f"{exposure:g} s darks")
+
+    missing = sorted(wanted - set(offered))
+    if not offered or (missing and not scale_darks):
+        advice = " (--scale-darks takes them from darks of another exposure)" if offered else ""
+        raise StackError(f"no darks of {', '.join(f'{e:g} s' for e in missing)}{advice}")
+    if scale_darks:
+        science, dark_of, scaled, dark_temperature, excluded, used_darks = _scaled_darks(science, offered,
+                                                                                         temperature_tolerance)
+        groups = {e: darks_of(e, members) for e, members in used_darks.items()}
+    else:
+        groups = {e: darks_of(e, offered[e]) for e in sorted(wanted)}
+    dark_frames = [f for members in groups.values() for f in members]
     bias_frames = _raw_or_master(frames.scan(bias, imagetyp="BIAS"), frames.scan(bias, imagetyp="MASTER BIAS"), "bias")
     colour = next((f for f in science if "BAYERPAT" in f.header), None)
     if colour:
         raise StackError(f"{colour.path} is from a colour camera (BAYERPAT); only monochrome frames are stacked")
+    if scale_darks and scaled and not bias_frames:
+        raise StackError("--scale-darks needs the bias: give --bias")
     checked, not_checked = _check_camera(science, dark_frames, bias_frames)
     all_filters = sorted({f.filter_name for f in science})
     every_temperature = all("CCD-TEMP" in f.header for f in science)
-    science, excluded = _check_temperature(science, dark_frames, bias_frames, temperature_tolerance)
-    (checked if excluded is not None and every_temperature else not_checked).append("CCD-TEMP")
+    if scale_darks:
+        compared = all(t is not None for t in dark_temperature.values())
+        within = _MOST_APART
+        warmth = [_temperature(f) for f in bias_frames if _temperature(f) is not None]
+        if warmth and compared:
+            middle = float(np.median(warmth))
+            if min(_apart(middle, t) for t in dark_temperature.values()) > temperature_tolerance:
+                raise StackError(f"the bias frames are not at the darks' temperature: {middle:.1f} C")
+    else:
+        science, excluded = _check_temperature(science, dark_frames, bias_frames, temperature_tolerance)
+        compared = excluded is not None
+        within = temperature_tolerance
+        dark_of, scaled = {f.path: float(f.header["EXPOSURE"]) for f in science}, set()
+        dark_temperature = {}
+    (checked if compared and every_temperature else not_checked).append("CCD-TEMP")
     lost = [name for name in all_filters if not any(f.filter_name == name for f in science)]
     if lost:
-        raise StackError(f"no {', '.join(lost)} light is within {temperature_tolerance:g} C of the darks' temperature")
+        raise StackError(f"no {', '.join(lost)} light is within {within:g} C of the darks' temperature")
     by_filter = {name: [f for f in science if f.filter_name == name]
                  for name in sorted({f.filter_name for f in science})}
     for name, found in by_filter.items():
@@ -420,9 +570,10 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
             if "unknown" in without:
                 said.append("lights with no readable time take the combined flat")
             flat_warnings[name] = "; ".join(said)
-    darks_by_exposure = {e: [f.path for f in dark_frames if float(f.header["EXPOSURE"]) == e] for e in sorted(wanted)}
+    darks_by_exposure = {e: [f.path for f in members] for e, members in groups.items()}
     return _Inputs(by_filter, flats_by_filter, flat_of, darks_by_exposure, [f.path for f in bias_frames],
-                   excluded or [], flat_warnings, checked, not_checked)
+                   dark_of, scaled, dark_temperature, temperature_tolerance, excluded or [], flat_warnings, checked,
+                   not_checked)
 
 
 @dataclass
@@ -446,7 +597,8 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     out = Path(out)
     for folder in (out, *([Path(keep)] if keep is not None else [])):
         _check_writable(folder)
-    found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance, settings.nightly_flats)
+    found = _inputs(lights, obj, flats, darks, bias, settings.temperature_tolerance, settings.nightly_flats,
+                    settings.scale_darks)
     for name, warning in found.flat_warnings.items():
         print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
@@ -527,7 +679,11 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
                                "flats": len({p for v in found.flats[name].values() for p in v}),
-                               "darks": len(found.darks[exposures[name]]), "flat_nights": _flat_nights(found, name),
+                               "darks": sum(len(found.darks[e]) for e in {found.dark_of[f.path] for f in members}),
+                               **({"dark_exposures_s": sorted({found.dark_of[f.path] for f in members}),
+                                   "scaled_lights": sum(f.path in found.scaled for f in members)}
+                                  if settings.scale_darks else {}),
+                               "flat_nights": _flat_nights(found, name),
                                **({"flat_warning": found.flat_warnings[name]} if name in found.flat_warnings else {})}
                         for name, members in found.lights.items()},
             "bias": len(found.bias),
@@ -559,6 +715,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             dark = kept.master(f"dark {exposure:g} s", cache.fingerprint(paths), partial(calibrate.master, paths, scratch=temporary))
             np.save(temporary / f"dark_{exposure:g}.npy", dark)
             np.save(temporary / f"hot_{exposure:g}.npy", calibrate.hot_pixels(dark, settings.hot_sigma))
+        if found.scaled:
+            np.save(temporary / "bias.npy", bias_master)
         order = {name: i for i, name in enumerate(by_filter)}
         for name, by_night in flats_by_filter.items():
             for flat_night, paths in by_night.items():
@@ -572,13 +730,13 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
         excluded = list(found.excluded)
 
         def calibrated_frames(name):
-            jobs = [(str(f.path), _flat_file(order[name], found.flat_of[f.path]),
-                     str(temporary / f"{order[name]}_{i}.npy"), float(f.header["EXPOSURE"]))
+            jobs = [_job(found, order, name, f, temporary / f"{order[name]}_{i}.npy")
                     for i, f in enumerate(by_filter[name])]
             detected = pool.map(partial(_calibrate_one, masters_dir=str(temporary)), jobs)
-            return [_Frame(raw, Path(job[2]), found) for raw, job, found in zip(by_filter[name], jobs, detected)]
+            return [_Frame(raw, Path(job[2]), measured, job[3], factor, from_ratio)
+                    for raw, job, (measured, factor, from_ratio) in zip(by_filter[name], jobs, detected)]
 
-        reference_filter = settings.reference_filter or _richest(by_filter, found.flat_of, order, temporary, pool)
+        reference_filter = settings.reference_filter or _richest(found, order, temporary, pool)
         print(f"reference filter {reference_filter or '(none)'}", flush=True)
         first = calibrated_frames(reference_filter)
         reference = _best(first)
@@ -624,6 +782,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                 not_found.append(identifier)
         own = {pair.rpartition("=")[0]: float(pair.rpartition("=")[2]) for pair in settings.filter_sharpness}
 
+        dark_warnings = {}
+
         def prepare(name):
             """One filter's frames calibrated, registered and held to the limits."""
             members = first if name == reference_filter else calibrated_frames(name)
@@ -637,6 +797,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     _saturated_path(frame.calibrated).unlink()
             if len(registered) < _MIN_FRAMES:
                 raise StackError(f"{name}: only {len(registered)} frames register")
+            if warning := _dark_warning([frame for frame, _ in registered], found.dark_temperature):
+                dark_warnings[name] = warning
+                print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
             first_factor = own.get(name, 0.0 if settings.match_star_sizes else settings.sharpness)
             return (len(members), *_within_limits(registered, reference, name,
                                                   replace(settings, sharpness=first_factor)))
@@ -682,8 +845,13 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
             report["filters"][name] = {"master": str(out / master_name(obj, name)), "drizzle_advice": advice,
                 **({"flat_nights": _flat_nights(found, name), "flat_warning": found.flat_warnings[name]}
                    if name in found.flat_warnings else {}),
+                **({"dark_warning": dark_warnings[name]} if name in dark_warnings else {}),
                 "median_noise": float(np.sqrt(np.nanmedian(result.variance))), "frames": [
                 {"file": str(frame.raw.path), "weight": float(w), **number, "flat_night": found.flat_of[frame.raw.path],
+                 **({"dark_exposure_s": frame.dark_exposure,
+                     "dark_factor": 1.0 if frame.dark_factor is None else round(frame.dark_factor, 4),
+                     "dark_factor_from": _factor_from(frame)}
+                    if settings.scale_darks else {}),
                  "transform": transform.matrix.tolist(),
                  "rejected_fraction": float(r), "trails": found_here}
                 for (frame, transform), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
@@ -992,11 +1160,12 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
 
     stack_path = temporary / "stack.npy"
     np.lib.format.open_memmap(stack_path, "w+", np.float32, (len(registered), *shape)).flush()
-    jobs = [(i, str(frame.calibrated), transform) for i, (frame, transform) in enumerate(registered)]
+    jobs = [(i, str(frame.calibrated), transform, _hot_file(temporary, frame))
+            for i, (frame, transform) in enumerate(registered)]
     flags_path = temporary / "flags.npy"
     np.lib.format.open_memmap(flags_path, "w+", np.uint8, (len(registered), *shape)).flush()
     list(pool.map(partial(_warp_one, stack_path=str(stack_path), flags_path=str(flags_path),
-                          hot_path=str(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy"), shape=shape,
+                          shape=shape,
                           keep_calibrated=settings.drizzle != "off"), jobs))
     half_covered = _half_covered(np.load(stack_path, mmap_mode="r"))  # before anything is masked
     normalised = None
@@ -1082,7 +1251,6 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                 for kept_out, flagged_as in zip(rejected, np.load(flags_path, mmap_mode="r")):  # a frame at a time
                     kept_out |= flagged_as & combine.TRAIL_BIT > 0
                 del kept_out, flagged_as  # views of the mapped files, which are removed below
-            hot = np.load(temporary / f"hot_{float(anchor_frame.raw.header['EXPOSURE']):g}.npy")
 
             def own_pixels():
                 for i, ((frame, move), factor, offset) in enumerate(zip(registered, scales, offsets)):
@@ -1094,7 +1262,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
                             yy, xx = np.mgrid[y:min(y + 256, image.shape[0]), 0:image.shape[1]].astype(np.float64)
                             image[y:y + yy.shape[0]] -= localnorm.surface(normalised.coefficients[i], *out.apply(xx, yy),
                                                                           shape)
-                    yield image, ~(bad | hot)
+                    yield image, ~(bad | np.load(_hot_file(temporary, frame)))
 
             dropped_on = (scale, pixfrac, *drizzle.combine(own_pixels(), moves, weights=result.weights, shape=shape,
                                                            scale=scale, pixfrac=pixfrac))
@@ -1113,6 +1281,13 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
     header["TOTALEXP"] = (header["EXPOSURE"] * len(registered), "[s] summed exposure of the frames combined")
     header["SWCREATE"] = f"{COMMAND} {__version__}"
     header["SHARPWT"] = (settings.sharpness, "sharpness factor of the frame weights")
+    scaled = [f for f, _ in registered if f.dark_factor is not None]
+    if scaled:
+        header["DARKSCL"] = (float(np.median([f.dark_factor or 1.0 for f, _ in registered])),
+                             "median factor on the dark's current")
+        header["DARKSRC"] = (statistics.mode(f.dark_exposure for f in scaled), "[s] exposure of most darks scaled")
+        how = {_factor_from(f) for f in scaled}
+        header["DARKHOW"] = (how.pop() if len(how) == 1 else "both", "where the factor came from")
     records = [[_trail_record(t, transform) for t in frame_trails]
                for (_, transform), frame_trails in zip(registered, found)]
     checks = [{"file": str(frame.raw.path), "trail": k, **trails.check(result.image, trail, protect)}

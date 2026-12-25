@@ -42,6 +42,8 @@ _NUMBERS = {
 _OTHERS = {
     "rejection": "rejection method",
     "local_normalization": "bring each frame's sky to the cleanest night's by a smooth surface fitted to the difference",
+    "scale_darks": "where no dark has a light's exposure or temperature, scale another dark's current by the factor "
+                   "measured on the sensor's hot pixels (needs the bias)",
     "mask_trails": "leave the satellite trails found in each frame out of the combine",
     "nightly_flats": "divide each light by its own night's flat (the combined flat for a night without its own), "
                      "not by one flat per filter from every night",
@@ -149,6 +151,8 @@ def main(argv=None) -> int:
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
     tuning.add_argument("--local-normalization", choices=localnorm.METHODS,
                         help=f"{_OTHERS['local_normalization']} (default off)")
+    tuning.add_argument("--scale-darks", action="store_true", default=None,
+                        help=f"{_OTHERS['scale_darks']} (default off)")
     tuning.add_argument("--mask-trails", action="store_true", default=None,
                         help=f"{_OTHERS['mask_trails']} (default off)")
     tuning.add_argument("--nightly-flats", action="store_true", default=None,
@@ -217,7 +221,7 @@ def _summary(report: dict, out) -> dict:
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
                          "drizzle_advice": found["drizzle_advice"],
                          "star_size": found["star_size"],
-                         **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning") if key in found}}
+                         **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning", "dark_warning") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
     outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "removed", "set_aside", "not_found", "long_streaks")},
@@ -232,6 +236,9 @@ def _describe_plan(plan: dict) -> str:
     lines = []
     for name, f in plan["filters"].items():
         lines.append(f"{name}: {f['lights']} lights of {f['exposure_s']:g} s, {f['flats']} flats, {f['darks']} darks")
+        if f.get("scaled_lights"):
+            sources = ", ".join(f"{e:g} s" for e in f["dark_exposures_s"])
+            lines.append(f"  {f['scaled_lights']} lights take darks of {sources}, scaled")
         lines += [f"  lights of {night}: {n['lights']}, flats of {n['flats_of']} ({n['flats']})"
                   for night, n in f["flat_nights"].items()]
     lines.append(f"{plan['bias']} bias frames")

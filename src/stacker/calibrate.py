@@ -23,6 +23,10 @@ from astropy.io import fits
 from . import frames, memory
 
 _MAD_TO_SIGMA = 1.4826
+# the pixels a dark's factor is measured on: this far above the sensor's usual dark current, in its spread and at least
+# in units of full scale
+_HOT_ENOUGH, _HOT_LEAST = 20.0, 100 / 65535
+_FEWEST_HOT, _MOST_HOT = 50, 20000
 CLIP_SIGMA = 4.0
 HOT_SIGMA = 5.0
 TEMPERATURE_TOLERANCE = 2.0  # C between the darks and a light or the bias frames
@@ -106,6 +110,31 @@ def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
 def calibrate_light(light: np.ndarray, dark: np.ndarray, flat: np.ndarray) -> np.ndarray:
     """``(light - dark) / flat``. The dark holds the bias; no pedestal is added, negative values are kept."""
     return (light - dark) / flat
+
+
+def dark_factor(light: np.ndarray, dark: np.ndarray, bias: np.ndarray) -> float | None:
+    """By how much ``dark``'s current, what it holds above ``bias``, stands in ``light``: measured on the sensor's hot
+    pixels, each against the pixels two away, so that sky and object cancel. It takes in a difference of exposure and of
+    temperature together. None where there are too few hot pixels to measure it."""
+    current = dark - bias
+    middle = np.median(current[::4, ::4])
+    spread = _MAD_TO_SIGMA * np.median(np.abs(current[::4, ::4] - middle))
+    hot = current > middle + max(_HOT_ENOUGH * spread, _HOT_LEAST)
+    hot[:2] = hot[-2:] = hot[:, :2] = hot[:, -2:] = False
+    ys, xs = np.nonzero(hot & (light < 0.9))
+    if ys.size < _FEWEST_HOT:
+        return None
+    if ys.size > _MOST_HOT:
+        strongest = np.argsort(current[ys, xs])[-_MOST_HOT:]
+        ys, xs = ys[strongest], xs[strongest]
+    around = [(dy, dx) for dy in (-2, 0, 2) for dx in (-2, 0, 2) if dy or dx]
+    near = np.array([hot[ys + dy, xs + dx] for dy, dx in around])
+    beside = [np.where(near, np.nan, np.array([image[ys + dy, xs + dx] for dy, dx in around]))
+              for image in (light, current)]
+    usable = ~near.all(axis=0)
+    light_over, current_over = (image[ys, xs][usable] - np.nanmedian(around_it[:, usable], axis=0)
+                                for image, around_it in zip((light, current), beside))
+    return float(np.median(light_over / current_over))
 
 
 def hot_pixels(dark: np.ndarray, sigma: float = HOT_SIGMA) -> np.ndarray:

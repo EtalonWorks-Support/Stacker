@@ -35,6 +35,7 @@ class Settings:
     protect_radius_fwhm: float = combine.PROTECT_RADIUS_FWHM
     hot_sigma: float = calibrate.HOT_SIGMA
     temperature_tolerance: float = calibrate.TEMPERATURE_TOLERANCE
+    scale_darks: bool = False    # True: a light with no dark of its exposure or temperature takes another, scaled
     local_normalization: str = localnorm.METHODS[0]
     mask_trails: bool = False
     reference_filter: str | None = None  # None: the filter that shows the most stars
@@ -89,7 +90,7 @@ def _checked(name: str, value):
         if not isinstance(value, (list, tuple)) or not all(isinstance(v, str) for v in value):
             raise SettingsError(f"{name} must be a list of identifiers, not {value!r}")
         return tuple(value)
-    if name in ("mask_trails", "autocrop", "nightly_flats", "flag_outliers", "match_star_sizes", "keep_flagged"):
+    if name in ("mask_trails", "scale_darks", "autocrop", "nightly_flats", "flag_outliers", "match_star_sizes", "keep_flagged"):
         if not isinstance(value, bool):
             raise SettingsError(f"{name} must be true or false, not {value!r}")
         return value

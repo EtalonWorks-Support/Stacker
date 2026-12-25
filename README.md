@@ -27,7 +27,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
 ## What it does today
 
-- Master bias, dark and flats; calibration; hot-pixel correction.
+- Master bias, dark and flats; calibration; hot-pixel correction; dark scaling when asked (below).
 - Star detection and registration to one reference frame for all filters, meridian flips included.
 - Flux and sky matching, a choice of rejection (`noise-model`, `winsorized`, `none`), weighted combination.
 - A WCS fitted to a local star table: 2MASS, UCAC4 or Gaia DR3. The header's pointing and pixel scale need only be
@@ -167,7 +167,8 @@ A run is refused when the darks or bias differ from the lights in gain, offset, 
 sensor temperature is more than `temperature_tolerance` from the darks' is left out, with the reason in the report, and
 a run that loses every light of a filter this way is refused. A camera header that no frame carries is not checked; one
 that only some frames carry counts as a difference. The temperature is listed as not checked when the darks or any light
-lack it. The report says which headers were checked.
+lack it. The report says which headers were checked. A run also needs a dark of the lights' exposure, unless it may
+[scale one](#darks-of-another-exposure-or-temperature).
 
 Rejection never touches the cores of bright stars, and on bright
 signal it removes only large excesses, so a trail crossing a galaxy or star can remain unless it is masked (below).
@@ -185,6 +186,7 @@ the report records the values used.
 | `signal_term` | `--signal-term` | 0.5 | `noise-model`: tolerated change of bright signal, as a fraction of it |
 | `protect_peak_sigma` | `--protect-peak-sigma` | 50 | `noise-model`: stars this many sky σ high are never clipped |
 | `protect_radius_fwhm` | `--protect-radius-fwhm` | 2 | `noise-model`: radius protected around such a star, in FWHM |
+| `scale_darks` | `--scale-darks` | false | where no dark has a light's exposure or temperature, scale another (below) |
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
@@ -273,6 +275,33 @@ exposure, filter and date of its frames, so a later run checks them against the 
 takes a master wherever it takes the raw frames of one set, and gives the same pixels; it refuses a set given both
 ways. With master flats and darks, `--bias` is not needed. Flats need the bias, raw or master. `--describe` prints the
 interface and `--json` the result.
+
+## Darks of another exposure or temperature
+
+Without a dark of the lights' exposure a run stops, and a light whose sensor was at another temperature than the darks
+is left out. `--scale-darks` calibrates such lights anyway: the dark's current, what it holds above the bias, is
+multiplied by one factor for each light and subtracted along with the bias. Scaling needs the bias, raw or master,
+taken at a dark's temperature. Gain,
+offset, binning and readout mode must still match.
+
+- A dark of the light's own exposure and temperature is always used as it is.
+- Otherwise a dark at the light's temperature comes before one that is not; then one of the light's exposure, else the
+  nearest longer one, else the longest.
+- The factor is measured on the light itself, on the sensor's hot pixels against their neighbours, so it takes in
+  exposure and temperature together. A sensor with too few hot pixels gives no measurement: the ratio of the exposures
+  is used, and a light at another temperature than the dark stops the run.
+- A light more than 10 °C from every dark is left out.
+
+The report records each frame's `dark_exposure_s`, `dark_factor` and `dark_factor_from` (`hot pixels`, `exposure
+ratio` or `not scaled`), and the master's header `DARKSCL` (the median factor), `DARKSRC` (the exposure of most of the
+darks scaled) and `DARKHOW` (where the factors came from). A `dark_warning`, also printed, says when darks were scaled
+up from a shorter exposure, the factor fell outside 0.5 to 2, a light was more than 5 °C from its dark, or the factor
+could not be measured.
+
+What has been checked: on one cooled monochrome camera, darks of 120, 150, 240 and 300 s scaled to 180 s came within
+0.05 ADU of the real 180 s dark at the median. Temperature differences have been checked only on simulated darks. Scaling
+does not account for amplifier glow, which need not grow as the hot pixels do, and it adds the scaled dark's noise;
+darks of the lights' own exposure and temperature remain the better choice, above all for measurement work.
 
 ## Gradients that differ between nights
 

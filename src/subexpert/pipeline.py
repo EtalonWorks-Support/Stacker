@@ -25,6 +25,7 @@ import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
+from datetime import date
 from functools import partial
 from pathlib import Path
 
@@ -340,6 +341,8 @@ class _Inputs:
     all_lights: list      # every light asked for, those left out too
     flat_frames: list     # every flat of the lights' filters
     set_of: dict          # flat path -> the set it belongs to
+    calibration_dates: dict = field(default_factory=dict)
+    temperature_left_out: dict | None = None
 
 
 def _need(found, *keys) -> None:
@@ -422,6 +425,15 @@ def _check_temperature(science, darks, bias, tolerance):
     if not kept:
         raise StackError(f"no light is within {tolerance:g} C of the darks' temperature, {reference:.1f} C")
     return kept, excluded
+
+
+def _temperature_left_out(science, darks, excluded, bias: bool) -> dict:
+    """Of the lights left out for their temperature, how many are near enough the darks' for dark scaling to try."""
+    reference = float(np.median([float(f.header["CCD-TEMP"]) for f in darks if "CCD-TEMP" in f.header]))
+    left_out = {e["file"] for e in excluded}
+    near = sum(str(f.path) in left_out and abs(float(f.header["CCD-TEMP"]) - reference) <= _MOST_APART
+               for f in science)
+    return {"lights": len(left_out), "scale_darks_could_try": int(near), "bias": bias}
 
 
 def _scaled_darks(science, offered: dict, tolerance):
@@ -507,6 +519,7 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     if scale_darks and scaled and not bias_frames:
         raise StackError("--scale-darks needs the bias: give --bias")
     checked, not_checked = _check_camera(science, dark_frames, bias_frames)
+    warm = None
     all_filters = sorted({f.filter_name for f in science})
     every_temperature = all("CCD-TEMP" in f.header for f in science)
     if scale_darks:
@@ -518,7 +531,10 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
             if min(_apart(middle, t) for t in dark_temperature.values()) > temperature_tolerance:
                 raise StackError(f"the bias frames are not at the darks' temperature: {middle:.1f} C")
     else:
+        offered_lights = science
         science, excluded = _check_temperature(science, dark_frames, bias_frames, temperature_tolerance)
+        if excluded:
+            warm = _temperature_left_out(offered_lights, dark_frames, excluded, bool(bias_frames))
         compared = excluded is not None
         within = temperature_tolerance
         dark_of, scaled = {f.path: float(f.header["EXPOSURE"]) for f in science}, set()
@@ -550,7 +566,7 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     flats_of_filter = {name: [f for f in flat_frames if f.filter_name == name] for name in by_filter}
     missing = [name for name, found in flats_of_filter.items() if not found]
     if missing:
-        raise StackError(f"no flats for {', '.join(missing)}")
+        raise StackError(f"no flats for {', '.join(missing)}; {_sets_found(flat_frames)}")
     used = [*science, *dark_frames, *bias_frames, *(f for f in flat_frames if f.filter_name in by_filter)]
     _check_size(used)
     for frame in used:
@@ -591,7 +607,48 @@ def _inputs(lights, obj, flats, darks, bias, temperature_tolerance, nightly_flat
     darks_by_exposure = {e: [f.path for f in members] for e, members in groups.items()}
     return _Inputs(by_filter, flats_by_filter, flat_of, darks_by_exposure, [f.path for f in bias_frames],
                    dark_of, scaled, dark_temperature, temperature_tolerance, excluded or [], flat_warnings, checked,
-                   not_checked, all_lights, flat_frames, set_of)
+                   not_checked, all_lights, flat_frames, set_of,
+                   _calibration_dates(science, dark_frames, bias_frames, flats_by_filter, flat_frames), warm)
+
+
+def _sets_found(flats) -> str:
+    """The flat sets there are, each with its filters; none is offered in another's place."""
+    if not flats:
+        return "no flats were found"
+    set_of = flatsets.ids(flats)
+    sets: dict = {}
+    for frame in flats:
+        sets.setdefault(set_of[frame.path], set()).add(frame.filter_name)
+    return "the flat sets found are " + ", ".join(f"{name} ({', '.join(sorted(of))})" for name, of in sorted(sets.items()))
+
+
+def _dates(found: list, lit: tuple | None = None) -> dict:
+    """When the frames ``found`` were taken, by the evening their night began, and how many days that is from the
+    lights of ``lit`` at its nearest and farthest."""
+    taken = [nights.night(f.header) for f in found]
+    dated = sorted(t for t in taken if t)
+    out = {"frames": len(found), "first": dated[0] if dated else None, "last": dated[-1] if dated else None}
+    if len(dated) < len(found):
+        out["undated"] = len(found) - len(dated)
+    if any(frames.is_master(f.header) for f in found):
+        out["from_master"] = True
+    if dated and lit:
+        first, last, early, late = (date.fromisoformat(d) for d in (dated[0], dated[-1], *lit))
+        out["days_from_lights"] = [max(0, (early - last).days, (first - late).days),
+                                   max(abs((late - first).days), abs((last - early).days))]
+    return out
+
+
+def _calibration_dates(science, darks, bias, flats_by_filter, flat_frames) -> dict:
+    """The dates of the lights and of each kind of calibration frame taken for them."""
+    of_lights = sorted(n for f in science if (n := nights.night(f.header)))
+    lit = (of_lights[0], of_lights[-1]) if of_lights else None
+    by_path = {f.path: f for f in flat_frames}
+    return {"lights": {"first": lit and lit[0], "last": lit and lit[1]},
+            **({"bias": _dates(bias, lit)} if bias else {}),
+            "darks": _dates(darks, lit),
+            "flats": {name: _dates([by_path[p] for p in dict.fromkeys(p for v in by_night.values() for p in v)], lit)
+                      for name, by_night in flats_by_filter.items()}}
 
 
 def _named_flats(flats_for, by_filter, flats_of_filter, set_of) -> dict:
@@ -656,6 +713,11 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xi
     for name, warning in found.flat_warnings.items():
         print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
+    if warm := found.temperature_left_out:
+        given = "bias frames given" if warm["bias"] else "it needs --bias, which was not given"
+        print(f"{COMMAND}: warning: {warm['lights']} lights are left out for their temperature; --scale-darks could "
+              f"try {warm['scale_darks_could_try']} of them ({given}). Scaling across temperatures has been tested "
+              "only on simulated darks.", file=sys.stderr, flush=True)
     for folder in _leftovers(out):
         print(f"{COMMAND}: warning: {folder} was left by an earlier run that was killed; delete it to free its "
               "space, unless that run is still going", file=sys.stderr, flush=True)
@@ -801,6 +863,8 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
                                **({"flat_warning": found.flat_warnings[name]} if name in found.flat_warnings else {})}
                         for name, members in found.lights.items()},
             "flat_sets": flatsets.describe(found.flat_frames, found.set_of),
+            "calibration_dates": found.calibration_dates,
+            **({"temperature_left_out": found.temperature_left_out} if found.temperature_left_out else {}),
             "bias": len(found.bias),
             "excluded": found.excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
@@ -891,6 +955,8 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                            "warning": solution.warning},
             "excluded": excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
+            "calibration_dates": found.calibration_dates,
+            **({"temperature_left_out": found.temperature_left_out} if found.temperature_left_out else {}),
             "filters": {},
         }
         if keep is not None:

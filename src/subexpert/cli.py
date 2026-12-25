@@ -258,6 +258,7 @@ def _done(report: dict, out) -> dict:
     return {"inputs": {**{k: v for k, v in used.items() if k != "flats_taken"}, "lights": lights},
             "flats": used["flats_taken"],
             "excluded": report["excluded"], "warnings": warnings,
+            "calibration_dates": report["calibration_dates"],
             "reference_frame": report["reference_frame"],
             **({"calibration_cache": report["calibration_cache"]} if "calibration_cache" in report else {}),
             "outputs": [*written, str(pipeline.report_path(out, report["object"]))]}
@@ -309,6 +310,26 @@ def _gaps(found: dict) -> str:
     return f" ({'; '.join(said)})" if said else ""
 
 
+def _dated(dates: dict) -> list:
+    """The dates of the calibration frames, a line for each kind."""
+    kinds = [(kind, dates[kind]) for kind in ("bias", "darks") if kind in dates]
+    kinds += [(f"flats {name}", found) for name, found in dates["flats"].items()]
+    lines = []
+    for kind, found in kinds:
+        if found["first"] is None:
+            when = "date unknown"
+        else:
+            when = found["first"] if found["first"] == found["last"] else f"{found['first']} to {found['last']}"
+            if "days_from_lights" in found:
+                near, far = found["days_from_lights"]
+                when += f", {near if near == far else f'{near} to {far}'} days from the lights"
+            if "undated" in found:
+                when += f", {found['undated']} with date unknown"
+        master = " (a master carries the date of one of its frames)" if found.get("from_master") else ""
+        lines.append(f"  {kind}: {found['frames']} frames, {when}{master}")
+    return ["calibration dates:", *lines]
+
+
 def _describe_plan(plan: dict) -> str:
     lines = []
     for name, f in plan["filters"].items():
@@ -322,6 +343,7 @@ def _describe_plan(plan: dict) -> str:
             lines.append(f"  files of {r['night']}: {r['first']} to {r['last']}{_gaps(r)}")
             lines += [f"    with flats {s['set']}: {s['first']} to {s['last']}{_gaps(s)}" for s in r["flats"]]
     lines.append(f"{plan['bias']} bias frames")
+    lines += _dated(plan["calibration_dates"])
     lines += [f"left out: {e['file']}: {e['reason']}" for e in plan["excluded"]]
     lines.append(f"{len(plan['outputs'])} files would be written; about "
                  f"{plan['temporary_disk_bytes'] / 1e9:.1f} GB of temporary disk "

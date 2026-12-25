@@ -73,7 +73,7 @@ _EXITS = {
     "astrometry": (4, "the star table cannot be used, or no plate solution is firmly supported"),
     "settings": (5, "a tuning input or the --config file cannot be used"),
     "header": (6, "a FITS header that is needed is missing"),
-    "io": (7, "a file or folder cannot be read or written, or is not a FITS file"),
+    "io": (7, "a file or folder cannot be read or written, or is not a FITS or XISF file"),
 }
 
 
@@ -108,6 +108,9 @@ def _description(parser) -> dict:
                            "holds": "with --autocrop: the master cut to the covered rectangle, the same for every filter"},
                           {"file": "{object}_{filter}_drizzle.fits", "unit": pipeline.OUTPUTS[0][2],
                            "holds": "with --drizzle: the master on a finer grid (auto: only where advised)"},
+                          {"file": "{object}_{filter}.xisf", "unit": pipeline.OUTPUTS[0][2],
+                           "holds": "with --xisf: a copy of the master, and of _autocrop and _drizzle where written, "
+                                    "with 0 where no frame covers"},
                           {"file": "{object}_{filter}_drizzle_weight.fits", "unit": None,
                            "holds": "with --drizzle: the weight of each of its pixels (auto: only where advised)"},
                           {"file": "{object}_outliers.json", "unit": None,
@@ -141,7 +144,7 @@ def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog=f"{COMMAND}", description=__doc__.split(": ", 1)[1])
     parser.add_argument("--describe", action=_Describe, nargs=0,
                         help="print the inputs, settings, outputs and exit statuses as JSON and stop")
-    parser.add_argument("--lights", nargs="+", required=True, help="folders or files of light frames")
+    parser.add_argument("--lights", nargs="+", required=True, help="folders or files of light frames (FITS or XISF, as the other frames)")
     parser.add_argument("--object", required=True, help="the OBJECT header of the lights to stack")
     parser.add_argument("--flats", nargs="+", required=True, help="folders or files of flat frames")
     parser.add_argument("--darks", required=True, help="folder of dark frames")
@@ -149,6 +152,7 @@ def main(argv=None) -> int:
     parser.add_argument("--catalogue", required=True, help=f"star table: a folder of all-sky bands (see {FETCH}), or a table of the field with 2MASS (ra, dec, j_m), UCAC4 or Gaia DR3 columns")
     parser.add_argument("--out", required=True, help="folder for the masters and the report")
     parser.add_argument("--cache", help="folder that keeps the calibration masters, so a later run need not build them")
+    parser.add_argument("--xisf", action="store_true", help="also write each master as XISF, beside the FITS file")
     parser.add_argument("--json", action="store_true",
                         help="print one JSON object on standard output; progress goes to standard error")
     parser.add_argument("--dry-run", action="store_true",
@@ -200,7 +204,7 @@ def _run(args) -> int:
             chosen = settings.load(args.config, {name: getattr(args, name) for name in settings.NAMES})
             print(settings.describe(chosen), flush=True)
             inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias] if args.bias else [],
-                          catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache)
+                          catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache, xisf_copies=args.xisf)
             args.record.update(_asked(chosen))
             result = pipeline.plan(**inputs) if args.dry_run else pipeline.run(**inputs)
             if not args.dry_run:
@@ -248,6 +252,7 @@ def _done(report: dict, out) -> dict:
     written = [str(path) for found in filters.values() for stem in [Path(found["master"]).stem]
                for kind in ("", "_variance", "_coverage", "_mask", "_autocrop", "_drizzle", "_drizzle_weight")
                if (path := Path(out) / f"{stem}{kind}.fits").is_file()]
+    written += [path for found in filters.values() for path in found.get("xisf", [])]
     if (listed := pipeline.outliers_path(out, report["object"])).is_file():
         written.append(str(listed))
     return {"inputs": {**{k: v for k, v in used.items() if k != "flats_taken"}, "lights": lights},
@@ -286,7 +291,7 @@ def _summary(report: dict, out) -> dict:
                          "drizzle_advice": found["drizzle_advice"],
                          "star_size": found["star_size"],
                          **_factors(found["frames"]),
-                         **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning", "dark_warning") if key in found}}
+                         **{key: found[key] for key in ("xisf", "autocrop", "drizzle", "flat_nights", "flat_warning", "dark_warning") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
     outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "removed", "set_aside", "not_found", "long_streaks")},

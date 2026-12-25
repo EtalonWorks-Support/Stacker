@@ -29,8 +29,9 @@ uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx
 
 ## 2. Find the inputs
 
-- Lights, flats, darks and bias are FITS files. Read their headers to sort them; do not guess from file names. For one
-  line per file, which needs nothing installed:
+- Lights, flats, darks and bias are FITS or XISF files. Read their headers to sort them; do not guess from file names. For
+  one line per FITS file, which needs nothing installed (an XISF file begins with XML holding the same keywords as
+  `FITSKeyword` elements):
 
   ```bash
   for f in FOLDER/*.fit*; do
@@ -250,6 +251,13 @@ Tell the user where the masters and the report are, and what was left out.
 When the tool fails in a way that looks like its own fault, or the user wants something it does not do, offer to draft a
 GitHub issue for them: <https://github.com/EtalonWorks-Support/Stacker/issues/new/choose> has a short form for a bug, a feature request and other feedback. Do not file one
 without their word, and put no file paths, places or names of theirs in it that they have not agreed to.
+
+## XISF
+
+`.xisf` frames and calibration masters are read wherever FITS files are. Add `--xisf` to `subexpert` or
+`subexpert-masters` when the user will process the masters further in software that wants XISF: each master (and its
+autocrop and drizzle images) is then also written as `.xisf` beside the FITS file, still linear, with 0 where no frame
+covers. The variance, coverage and mask files stay FITS.
 
 ## A stretched copy to look at
 

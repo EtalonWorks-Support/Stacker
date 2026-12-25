@@ -18,7 +18,6 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import numpy as np
-from astropy.io import fits
 
 from . import frames, memory
 
@@ -80,8 +79,8 @@ def _stacked(paths, scratch):
 
 def _built(paths):
     """The pixels of a master given in place of its raw frames, else None."""
-    if len(paths) == 1 and frames.is_master(fits.getheader(paths[0])):
-        return fits.getdata(paths[0]).astype(np.float32)
+    if len(paths) == 1 and frames.is_master(frames.read_header(paths[0])):
+        return frames.read_pixels(paths[0]).astype(np.float32)
     return None
 
 

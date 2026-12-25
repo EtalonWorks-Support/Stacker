@@ -33,6 +33,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - A WCS fitted to a local star table: 2MASS, UCAC4 or Gaia DR3. The header's pointing and pixel scale need only be
   roughly right; a solution the stars do not firmly support is refused.
 - Darks and bias checked against the lights: gain, offset, binning, readout mode and sensor temperature.
+- Frames and calibration masters are read as FITS or XISF; masters can also be written as XISF ([below](#xisf)).
 - For each filter a master, a variance map, a coverage map and a pixel mask (FITS), and one JSON report with the inputs, the settings,
   each frame's weight and rejected fraction, and the frames left out and why.
 - Settings from flags or a JSON file (`--config`); each run states every setting beside its default.
@@ -45,7 +46,7 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 - Monochrome cameras only: lights with a `BAYERPAT` header are refused.
 - Developed and tested on Linux. It has not been run on macOS or Windows.
 - Raw frames of unsigned 16-bit counts; floating point frames, such as processed masters, are refused.
-- Raw FITS frames with the headers the capture software wrote (`IMAGETYP`, `OBJECT`, `FILTER`, `EXPOSURE`, `EGAIN`,
+- Raw FITS or XISF frames with the headers the capture software wrote (`IMAGETYP`, `OBJECT`, `FILTER`, `EXPOSURE`, `EGAIN`,
   and the pointing: `RA`, `DEC`, `SCALE`, `ANGLE`). One exposure length per filter.
 - Tested on one telescope and camera only. Plate solving has also been tested on simulated frames.
 - Plate solving needs 20 matched stars, and takes the pointing and scale from the headers (there is no blind solving).
@@ -273,6 +274,22 @@ frame may stand higher at a star's peak and a broader one in a star's wings befo
 data tested so far `noise-model` did better, so it is the one to use.
 `none` rejects nothing, which shows what rejection changes (listed items are still removed unless `--keep-flagged`).
 
+## XISF
+
+Lights, flats, darks, bias and ready-made calibration masters may be `.xisf` files wherever FITS files may be; their
+FITS keywords are read as a FITS header's are. A calibration master made by other software has to carry the camera
+headers the lights carry, as one in FITS does. Only single-file (monolithic) XISF with one monochrome image to a file
+is used: the first image, compressed or not. In a folder, an `.xisf` file beside a FITS file of the same name is taken
+to be its copy and is passed over.
+
+`--xisf`, on `subexpert` and `subexpert-masters`, also writes each master as XISF beside the FITS file, for further
+processing elsewhere. It does this for the master and its autocrop and drizzle images, and for calibration masters; the
+variance, coverage, mask and weight files stay FITS. The copy is linear, 32-bit float, unscaled, with the same
+keywords. Where no frame covers, it holds 0 in place of NaN. It states its range as 0 to 1, and a few bright star cores
+can be above 1; they are written as they are.
+
+`subexpert-stretch` reads XISF images too. `subexpert-match` and `subexpert-region` read FITS.
+
 ## The project's history
 
 Every command that works on your frames or masters records what it did in `subexpert-history.jsonl`, one line when it starts and one when it ends, and only
@@ -497,7 +514,7 @@ exit status says which kind it was, with or without `--json`:
 | 4 | `astrometry` | the star table cannot be used, or no plate solution is firmly supported |
 | 5 | `settings` | a tuning input or the `--config` file cannot be used |
 | 6 | `header` | a FITS header that is needed is missing |
-| 7 | `io` | a file or folder cannot be read or written, or is not a FITS file |
+| 7 | `io` | a file or folder cannot be read or written, or is not a FITS or XISF file |
 
 A dry run writes nothing, not even the output folder, and does not look at pixels, so it cannot say
 whether frames will register or the field will plate-solve.
@@ -508,6 +525,11 @@ This tool can use the 2MASS Point Source Catalog. This publication makes use of 
 Survey, which is a joint project of the University of Massachusetts and the Infrared Processing and Analysis
 Center/California Institute of Technology, funded by the National Aeronautics and Space Administration and the National
 Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
+
+Thank you to Pleiades Astrophoto S.L. for creating the
+[XISF specification](https://pixinsight.com/doc/docs/XISF-1.0-spec/XISF-1.0-spec.html) and making it publicly
+available. SubExpert's XISF support is its own, written from that specification; Pleiades Astrophoto has not reviewed or
+endorsed it.
 
 ## Using it from an AI agent
 

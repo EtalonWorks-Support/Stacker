@@ -16,6 +16,7 @@
 linear files are not changed."""
 
 import argparse
+import contextlib
 import json
 import math
 import struct
@@ -27,7 +28,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from . import __version__, history, stars, stopping
+from . import __version__, frames, history, stars, stopping, xisf
 from .names import COMMAND, STRETCH
 from .publishing import publish_all
 
@@ -109,10 +110,22 @@ def _strips(data):
         yield top, np.array(data[top:top + _STRIP], np.float32)
 
 
+@contextlib.contextmanager
+def _image(path: Path):
+    """``(header, pixels)`` of a FITS or XISF image."""
+    if frames.is_xisf(path):
+        data, header = xisf.read(path)
+        if data.dtype.kind == "f":
+            data[data == 0] = np.nan  # XISF has no mark for a pixel without data: 0 is the custom
+        yield header, data
+    else:
+        with fits.open(path, memmap=True) as hdul:
+            yield hdul[0].header, hdul[0].data
+
+
 def _measure(path: Path) -> dict:
     """The sky, darkest sky, noise and brightest value of one image, and where frames cover it."""
-    with fits.open(path, memmap=True) as hdul:
-        header, data = hdul[0].header, hdul[0].data
+    with _image(path) as (header, data):
         if "STRETCH" in header:
             raise _Refused(f"{path} is already stretched")
         if data is None or data.ndim != 2 or data.dtype.kind != "f":
@@ -194,10 +207,10 @@ def _write(path: Path, m: dict, black: float, white: float, solved: dict, fits_o
     packer = zlib.compressobj(6)
     stream = fits.StreamingHDU(fits_out, head)
     try:
-        with fits.open(path, memmap=True) as hdul, png_out.open("wb") as png:
+        with _image(path) as (_, data), png_out.open("wb") as png:
             png.write(b"\x89PNG\r\n\x1a\n")
             _chunk(png, b"IHDR", struct.pack(">IIBBBBB", nx, ny, 16, 0, 0, 0, 0))
-            for top, strip in _strips(hdul[0].data):
+            for top, strip in _strips(data):
                 finite = np.isfinite(strip)
                 x = np.clip((strip.astype(float) - black) / (white - black), 0, 1)  # in double, so no order is lost
                 result = apply(solved, np.where(finite, x, 0.0))
@@ -229,10 +242,10 @@ def _write(path: Path, m: dict, black: float, white: float, solved: dict, fits_o
 
 def _star_width(path: Path) -> float | None:
     """The median star width, from the middle of a large image: the whole of a drizzled one would not fit the memory."""
-    with fits.open(path, memmap=True) as hdul:
-        ny, nx = hdul[0].data.shape
+    with _image(path) as (_, pixels):
+        ny, nx = pixels.shape
         top, left = max(ny - _WIDTH_FROM[0], 0) // 2, max(nx - _WIDTH_FROM[1], 0) // 2
-        data = np.array(hdul[0].data[top:top + _WIDTH_FROM[0], left:left + _WIDTH_FROM[1]], np.float32)
+        data = np.array(pixels[top:top + _WIDTH_FROM[0], left:left + _WIDTH_FROM[1]], np.float32)
     found = stars.detect(np.nan_to_num(data, nan=float(np.nanmedian(data[::4, ::4]))))
     return round(float(np.median(found.fwhm)), 3) if len(found.fwhm) else None
 
@@ -282,7 +295,7 @@ def run(*, images, out, chosen: dict) -> dict:
 def _description() -> dict:
     return {"command": STRETCH, "version": __version__,
             "purpose": "nonlinear copies of linear masters; the linear files are not changed",
-            "inputs": {"--image": f"linear images written by {COMMAND}: master, autocrop, drizzle or matched",
+            "inputs": {"--image": f"linear images written by {COMMAND} (FITS or XISF): master, autocrop, drizzle or matched",
                        "--out": "folder for the outputs", "--config": "JSON file of the settings; a flag wins"},
             "settings": {name: {"default": _DEFAULTS[name], "help": _HELP[name]} for name in _DEFAULTS},
             "outputs": ["{name}_stretched.fits (32-bit, 0 to 1)", "{name}_stretched.png (16-bit grey, first row is "
@@ -299,7 +312,7 @@ class _Describe(argparse.Action):
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog=STRETCH, description=__doc__.split(": ", 1)[1].split("\n")[0])
     parser.add_argument("--describe", action=_Describe, nargs=0, help="print the interface as JSON and stop")
-    parser.add_argument("--image", required=True, nargs="+", help="one or more linear FITS images")
+    parser.add_argument("--image", required=True, nargs="+", help="one or more linear FITS or XISF images")
     parser.add_argument("--out", required=True, help="folder for the outputs; nothing is overwritten")
     parser.add_argument("--curve", choices=CURVES, help=f"{_HELP['curve']} (default {_DEFAULTS['curve']})")
     parser.add_argument("--target", type=float, help=f"{_HELP['target']} (default {_DEFAULTS['target']})")

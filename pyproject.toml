@@ -11,6 +11,8 @@ dependencies = [
     "scipy>=1.13",
     "astropy>=6.1",
     "drizzle>=3.1",
+    "lz4>=4.3",
+    "zstandard>=0.22",
 ]
 
 [project.scripts]

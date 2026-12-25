@@ -396,7 +396,7 @@ def write(path, data: np.ndarray, header: fits.Header, *, creator: str = f"{COMM
         raise ValueError("an image of two dimensions is needed")
     if data.dtype.kind == "f":
         sample, bounds = "Float32", ' bounds="0:1"'
-        data = np.where(np.isfinite(data), data, 0).astype("<f4")
+        data = np.where(np.isfinite(data), data, 0).astype("<f4", copy=False)
     elif data.dtype.kind == "u" and data.dtype.itemsize <= 2:
         sample, bounds = f"UInt{8 * data.dtype.itemsize}", ""
         data = data.astype(data.dtype.newbyteorder("<"))
@@ -430,3 +430,11 @@ def write(path, data: np.ndarray, header: fits.Header, *, creator: str = f"{COMM
         file.write(_SIGNATURE + struct.pack("<I", len(head)) + bytes(4) + head)
         file.write(bytes(position - file.tell()))
         file.write(pixels)
+
+
+def write_copy(path) -> Path:
+    """An XISF copy of the FITS image at ``path``, beside it."""
+    data, header = fits.getdata(path, header=True)
+    copy = Path(path).with_suffix(".xisf")
+    write(copy, data, header)
+    return copy

@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from . import __version__, calibrate, frames, history, nights, pipeline, stopping
+from . import __version__, calibrate, frames, history, nights, pipeline, stopping, xisf
 from .names import COMMAND, MASTERS
 from .publishing import publish_all
 
@@ -98,7 +98,7 @@ def _sets(bias, darks, flats, nightly: bool) -> dict:
     return out
 
 
-def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False) -> dict:
+def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False, xisf_copies: bool = False) -> dict:
     """Write the masters of the calibration frames in the folders given into ``out``; returns what was written."""
     out = Path(out)
     if not (bias or darks or flats):
@@ -106,9 +106,10 @@ def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False
     if flats and not bias:
         raise pipeline.StackError("flats need the bias: give --bias")
     sets = _sets(bias, darks, flats, nightly_flats)
-    for name in sets:
-        if (out / name).exists():
-            raise pipeline.StackError(f"{out / name} exists; nothing is overwritten")
+    for target in (out / name for name in sets):
+        for path in (target, *([target.with_suffix(".xisf")] if xisf_copies else [])):
+            if path.exists():
+                raise pipeline.StackError(f"{path} exists; nothing is overwritten")
     bias_frames = frames.scan(bias, imagetyp="BIAS") or frames.scan(bias, imagetyp="MASTER BIAS") if bias else []
     if flats and not bias_frames:
         raise pipeline.StackError("flats need the bias: no bias frames or master bias")
@@ -128,8 +129,14 @@ def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False
             written.append({"file": str(out / name), "kind": kind, "frames": len(members),
                             **({"filter": members[0].filter_name} if kind == "flat" else {}),
                             **({"exposure_s": float(members[0].header["EXPOSURE"])} if kind == "dark" else {})})
-        publish_all((temporary / Path(m["file"]).name, Path(m["file"])) for m in written)
+            if xisf_copies:
+                written[-1]["xisf"] = str(out / xisf.write_copy(temporary / name).name)
+        publish_all((temporary / Path(path).name, Path(path)) for m in written for path in _files(m))
     return {"masters": written}
+
+
+def _files(master: dict) -> list:
+    return [master["file"], *([master["xisf"]] if "xisf" in master else [])]
 
 
 class _Describe(argparse.Action):
@@ -138,7 +145,8 @@ class _Describe(argparse.Action):
                           "inputs": {a.option_strings[0]: a.help for a in parser._actions
                                      if a.dest not in ("help", "describe")},
                           "outputs": ["master_bias.fits", "master_dark_{exposure}s.fits",
-                                      "master_flat_{filter}.fits", "master_flat_{filter}_{night}.fits"],
+                                      "master_flat_{filter}.fits", "master_flat_{filter}_{night}.fits",
+                                      "with --xisf: each also as .xisf"],
                           "exit_statuses": {"ok": 0, "usage": 2, **_STATUS}}, indent=2))
         parser.exit()
 
@@ -151,6 +159,7 @@ def main(argv=None) -> int:
     parser.add_argument("--flats", nargs="+", help="folders or files of flat frames; one master for each filter")
     parser.add_argument("--nightly-flats", action="store_true", help="one flat for each filter and night")
     parser.add_argument("--out", required=True, help="folder for the masters")
+    parser.add_argument("--xisf", action="store_true", help="also write each master as XISF, beside the FITS file")
     parser.add_argument("--json", action="store_true", help="print one JSON object on standard output")
     parser.add_argument("--project", help="the project folder whose history this goes in (default: the nearest "
                                           "history in the output folder or above it, else a new one there)")
@@ -169,7 +178,7 @@ def _run(args) -> int:
     try:
         with stopping.tidily():
             result = build(bias=[args.bias] if args.bias else None, darks=[args.darks] if args.darks else None,
-                           flats=args.flats, out=args.out, nightly_flats=args.nightly_flats)
+                           flats=args.flats, out=args.out, nightly_flats=args.nightly_flats, xisf_copies=args.xisf)
     except pipeline.HeaderError as error:
         return _fail(args, "header", str(error))
     except (pipeline.StackError, frames.PixelError) as error:
@@ -183,7 +192,7 @@ def _run(args) -> int:
                                for kind, source in (("bias", [args.bias] if args.bias else []),
                                                     ("dark", [args.darks] if args.darks else []),
                                                     ("flat", args.flats or []))},
-                       masters=result["masters"], outputs=[m["file"] for m in result["masters"]])
+                       masters=result["masters"], outputs=[path for m in result["masters"] for path in _files(m)])
     if args.json:
         print(json.dumps({"status": "ok", **result}))
     return 0

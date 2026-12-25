@@ -34,7 +34,7 @@ from astropy.time import Time
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, flatsets, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails
+from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, flatsets, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails, xisf
 from .names import COMMAND
 from .publishing import publish_all
 from .settings import FLATS_FOR, Settings
@@ -634,7 +634,12 @@ def _check_writable(folder: Path) -> None:
         raise OSError(f"cannot write in {folder}: {nearest} is not a folder that can be written to")
 
 
-def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) -> _Prepared:
+def _copied_kinds(settings) -> list:
+    """The endings of the masters that may have an XISF copy."""
+    return ["", *(["_autocrop"] if settings.autocrop else []), *(["_drizzle"] if settings.drizzle != "off" else [])]
+
+
+def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xisf_copies=False) -> _Prepared:
     """Every check that needs no pixels. Writes nothing."""
     out = Path(out)
     for folder in (out, *([Path(keep)] if keep is not None else [])):
@@ -662,6 +667,9 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep) ->
     kinds = [kind for kind, _, _ in OUTPUTS] + (["_autocrop"] if settings.autocrop else [])
     kinds += ["_drizzle", "_drizzle_weight"] if settings.drizzle != "off" else []
     targets = [out / master_name(obj, name, kind) for name in by_filter for kind in kinds]
+    if xisf_copies:
+        targets += [(out / master_name(obj, name, kind)).with_suffix(".xisf")
+                    for name in by_filter for kind in _copied_kinds(settings)]
     if settings.flag_outliers:
         targets.append(outliers_path(out, obj))
     existing = [p for p in (*targets, report_file) if p.exists()]
@@ -712,9 +720,10 @@ def _light_ranges(found: _Inputs, name: str, stacked=None) -> list:
     return out
 
 
-def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
+def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None,
+         xisf_copies: bool = False) -> dict:
     """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
-    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep)
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xisf_copies)
     found = prepared.found
     exposures = {name: float(members[0].header["EXPOSURE"]) for name, members in found.lights.items()}
     header = next(iter(found.lights.values()))[0].header
@@ -736,6 +745,8 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
         frames_on_disk += max(counts) * 0.25
     # each finished filter's master, variance, coverage and mask wait there until the end; cropped, one more copy
     frames_on_disk += (3.75 if settings.autocrop else 2.75) * len(counts)
+    if xisf_copies:
+        frames_on_disk += len(_copied_kinds(settings)[:2]) * len(counts) + (finer ** 2 * len(counts) if finer else 0)
     # before the lights, the raw frames of one calibration set, with the masters made so far
     frames_on_disk = max(frames_on_disk, 0.5 * calibration + sum(len(v) for v in found.flats.values()))
     return {"object": obj,
@@ -759,10 +770,12 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
                                                    rejection=settings.rejection, drizzle=finer)}
 
 
-def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None) -> dict:
+def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None,
+        xisf_copies: bool = False) -> dict:
     """Stack every filter of ``obj`` into ``out`` and return the report. ``keep`` is a folder of calibration masters:
-    those in it that still fit their frames are used, and those built are added to it."""
-    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep)
+    those in it that still fit their frames are used, and those built are added to it. With ``xisf_copies`` each master
+    is also written as XISF."""
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xisf_copies)
     out, found, table = prepared.out, prepared.found, prepared.table
     report_file, targets = prepared.report_file, prepared.targets
     by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
@@ -994,6 +1007,10 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                     found_here["autocrop"] = str(out / master_name(obj, name, "_autocrop"))
             except ValueError as error:
                 raise StackError(f"autocrop: {error}") from error
+        if xisf_copies:
+            for name, found_here in report["filters"].items():
+                made = [temporary / master_name(obj, name, kind) for kind in _copied_kinds(settings)]
+                found_here["xisf"] = [str(out / xisf.write_copy(path).name) for path in made if path.exists()]
         # everything succeeded: only now do the outputs appear, so a failed run can simply be run again
         (temporary / report_file.name).write_text(json.dumps(report, indent=2) + "\n")
         publish_all((temporary / target.name, target) for target in (*targets, report_file)

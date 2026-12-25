@@ -13,4 +13,4 @@ subexpert-history my-project --json          # all of them, for a program
 subexpert-history my-project --add-note "Flats of 2026-10-02: the nearest set."
 ```
 
-[All documentation](index.md)
+[All documentation](README.md)

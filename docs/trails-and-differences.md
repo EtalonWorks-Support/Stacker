@@ -31,4 +31,4 @@ A satellite trail is told from a moving object's by its length. A trail of at le
 
 Objects fainter than the noise, or moving less than about a star width between frames, can be missed. There is no track and stack. `--no-flag-outliers` turns off the list and the removal.
 
-[All documentation](index.md)
+[All documentation](README.md)

@@ -73,4 +73,4 @@ Every run's report gives `drizzle_advice` per filter, whether or not you drizzle
 
 `--local-normalization plane` (or `quadratic`; default off) brings each frame's sky to a reference by a smooth surface, before rejection and the combine. The reference is the mean of up to 20 of the quietest frames of the quietest night. The surface is fitted to the difference between a frame and the reference, so stars and nebulae that both hold are not taken for sky. A frame that overlaps the reference only in a narrow strip gets a simpler surface, down to one constant. The master keeps the reference's own gradient: removing that is left to you. Flux scales stay one number per frame. The report lists the reference frames and each frame's surface.
 
-[All documentation](index.md)
+[All documentation](README.md)

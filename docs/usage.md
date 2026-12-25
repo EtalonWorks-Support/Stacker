@@ -50,4 +50,4 @@ Lights, flats, darks, bias and ready-made calibration masters may be `.xisf` fil
 
 `subexpert-stretch` reads XISF images too ([after stacking](after-stacking.md)). `subexpert-match` and `subexpert-region` read FITS only, so `subexpert-region --compare` does not work where the lights are XISF.
 
-[All documentation](index.md)
+[All documentation](README.md)

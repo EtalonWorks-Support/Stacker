@@ -43,4 +43,4 @@ For each image it writes a 32-bit float FITS from 0 to 1 (`_stretched.fits`, whi
 
 The report passes or fails four checks: at most 0.5% of covered pixels clipped to black, at most 0.01% made pure white that were not the brightest, the sky within 0.005 of the target, and every value from 0 to 1. A failed check is a warning; the files are written. It also gives `black_clipped_fraction`, `bright_fraction`, `bright_tail` (how far the brightest pixels stand above the bright ones: 3 or more says there are compact bright things, which stars alone can cause) and the star width before and after.
 
-[All documentation](index.md)
+[All documentation](README.md)

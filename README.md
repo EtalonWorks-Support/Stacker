@@ -77,7 +77,7 @@ The star table is described in [Running a stack](docs/usage.md).
 
 ## Documentation
 
-Start at the [documentation index](docs/index.md).
+Start at the [documentation index](docs/README.md).
 
 ## Acknowledgement
 

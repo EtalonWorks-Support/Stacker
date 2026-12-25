@@ -77,4 +77,4 @@ Plate solving does **not** align the frames. It is used once, on the reference f
 - Every light needs an `ANGLE` header, and all frames in a run must be the same size.
 - SubExpert has been tested on one telescope and camera only.
 
-[All documentation](index.md)
+[All documentation](README.md)

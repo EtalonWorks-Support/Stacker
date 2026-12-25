@@ -39,4 +39,4 @@ The report records each frame's `dark_exposure_s`, `dark_factor` and `dark_facto
 
 What has been checked: on one cooled monochrome camera, darks of 120, 150, 240 and 300 s scaled to 180 s came within 0.05 ADU of the real 180 s dark at the median. Temperature differences have been checked only on simulated darks. Scaling does not account for amplifier glow, which need not grow as the hot pixels do, and it adds the scaled dark's noise; darks of the lights' own exposure and temperature remain the better choice, above all for measurement work.
 
-[All documentation](index.md)
+[All documentation](README.md)

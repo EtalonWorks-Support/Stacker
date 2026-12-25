@@ -27,4 +27,4 @@ A dry run writes nothing, not even the output folder, and does not look at pixel
 
 [`plugin/skills/subexpert/SKILL.md`](../plugin/skills/subexpert/SKILL.md) is a skill file that tells an AI agent how to use these tools: the calibration masters, what to ask you first, when scaled darks deserve a warning, and how to read the result. It is a work in progress, as the tools are.
 
-[All documentation](index.md)
+[All documentation](README.md)

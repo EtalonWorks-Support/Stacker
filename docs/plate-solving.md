@@ -38,4 +38,4 @@ The tool prints a warning, and records it in the report (`astrometry.warning`), 
 
 With the 0.2 pixel noise the test design assumed, all three failed marks were passed; real frames are noisier than that. The other figures here are measurements, with no pass or fail attached.
 
-[All documentation](index.md)
+[All documentation](README.md)

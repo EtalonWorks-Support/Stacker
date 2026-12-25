@@ -36,20 +36,25 @@ from xml.sax.saxutils import escape, quoteattr
 import numpy as np
 from astropy.io import fits
 
+from . import __version__
+from .names import COMMAND
+
 _SIGNATURE = b"XISF0100"
 _NAMESPACE = "http://www.pixinsight.com/xisf"
-_MAX_HEADER = 64 << 20     # bytes of XML; a header with a large astrometric solution is some hundred kilobytes
-_MAX_PIXELS = 2 << 30      # bytes of one decoded image
+_MAX_HEADER = 16 << 20     # bytes of XML; a header with a large astrometric solution is some hundred kilobytes
+_MAX_SUBBLOCKS = 4096
+_MAX_PIXELS = 1 << 30      # bytes of one decoded image
 _ALIGN = 4096
 _FORMATS = {"UInt8": ("u1", 8), "UInt16": ("u2", 16), "UInt32": ("u4", 32),
             "Float32": ("f4", -32), "Float64": ("f8", -64)}
 _CHECKSUMS = {"sha-1": "sha1", "sha1": "sha1", "sha-256": "sha256", "sha256": "sha256", "sha-512": "sha512",
               "sha512": "sha512", "sha3-256": "sha3_256", "sha3-512": "sha3_512"}
 _KEYWORD = re.compile(r"[A-Z0-9_-]{1,64}")
-_STRUCTURAL = re.compile(r"SIMPLE|BITPIX|NAXIS\d*|EXTEND|BZERO|BSCALE|BLANK|PCOUNT|GCOUNT|END|CHECKSUM|DATASUM")
+_STRUCTURAL = re.compile(r"SIMPLE|BITPIX|NAXIS\d*|EXTEND|BZERO|BSCALE|BLANK|PCOUNT|GCOUNT|END|CHECKSUM|DATASUM|"
+                         r"CONTINUE|HIERARCH|XTENSION|TFIELDS|GROUPS")
 _IMAGE_TYPES = ("Bias", "Dark", "Flat", "Light", "MasterBias", "MasterDark", "MasterFlat", "MasterLight")
 # XISF property -> FITS keyword, used where a file states the fact only as a property
-_PROPERTIES = (("Instrument:ExposureTime", "EXPOSURE", float), ("Instrument:FrameExposureTime", "EXPOSURE", float),
+_PROPERTIES = (("Instrument:FrameExposureTime", "EXPOSURE", float), ("Instrument:ExposureTime", "EXPOSURE", float),
                ("Instrument:Filter:Name", "FILTER", str), ("Observation:Object:Name", "OBJECT", str),
                ("Observation:Time:Start", "DATE-OBS", str), ("Instrument:Sensor:Temperature", "CCD-TEMP", float),
                ("Instrument:Camera:XBinning", "XBINNING", int), ("Instrument:Camera:YBinning", "YBINNING", int))
@@ -78,7 +83,11 @@ def read(path) -> tuple[np.ndarray, fits.Header]:
         if order is None:
             raise XisfError(f"{path}: unknown byte order")
         raw = _block(file, image, width * height * channels * dtype.itemsize, after_header, size, path)
-    pixels = np.frombuffer(raw, dtype.newbyteorder(order)).astype(dtype)  # a copy of its own, in this machine's order
+    pixels = np.frombuffer(raw, dtype.newbyteorder(order))
+    if not pixels.flags.writeable or order != ("<" if sys.byteorder == "little" else ">"):
+        pixels = pixels.astype(dtype)  # the caller's own, in this machine's order
+    else:
+        pixels = pixels.view(dtype)
     storage = image.get("pixelStorage", "Planar")
     if storage == "Planar":
         pixels = pixels.reshape(channels, height, width)
@@ -146,7 +155,7 @@ def _bounds(image, dtype, path):
         low, high = map(float, image.get("bounds", "").split(":"))
     except ValueError:
         raise XisfError(f"{path}: a floating point image without readable bounds") from None
-    if not (math.isfinite(low) and math.isfinite(high) and high > low):
+    if not (abs(low) < 1e30 and abs(high) < 1e30 and high - low > 1e-30):  # NaN fails too; float32 holds these
         raise XisfError(f"{path}: the image's bounds are not a range")
     return low, high
 
@@ -158,7 +167,7 @@ def _numbers(text: str, count: int, path) -> list[int]:
     return [int(p) for p in parts]
 
 
-def _block(file, image, expected: int, after_header: int, size: int, path) -> bytes:
+def _block(file, image, expected: int, after_header: int, size: int, path) -> bytes | bytearray:
     """The image's pixels as ``expected`` bytes: found, checked against any checksum, and unpacked."""
     location, holder = image.get("location", ""), image
     if location.startswith("attachment:"):
@@ -166,8 +175,8 @@ def _block(file, image, expected: int, after_header: int, size: int, path) -> by
         if position < after_header or position + stored_size > size or stored_size > expected + (1 << 20):
             raise XisfError(f"{path}: the pixel block does not fit the file and the image")
         file.seek(position)
-        stored = file.read(stored_size)
-        if len(stored) != stored_size:
+        stored = bytearray(stored_size)
+        if file.readinto(stored) != stored_size:
             raise XisfError(f"{path}: the pixel block is cut short")
     elif location == "embedded":
         holder = next((child for child in image if _name(child) == "Data"), None)
@@ -178,6 +187,8 @@ def _block(file, image, expected: int, after_header: int, size: int, path) -> by
                       "hex": lambda: bytes.fromhex(text)}[encoding]()
         except (AttributeError, KeyError, ValueError):
             raise XisfError(f"{path}: the embedded pixels cannot be decoded") from None
+    elif location.startswith("inline:"):
+        raise XisfError(f"{path}: an image may not hold its pixels inline")
     else:
         raise XisfError(f"{path}: pixels kept outside the file are not read (location {location[:40]!r})")
 
@@ -197,7 +208,7 @@ def _block(file, image, expected: int, after_header: int, size: int, path) -> by
     return stored
 
 
-def _unpack(stored: bytes, compression: str, subblocks, expected: int, path) -> bytes:
+def _unpack(stored, compression: str, subblocks, expected: int, path) -> bytearray:
     codec, _, rest = compression.partition(":")
     shuffled, codec = codec.endswith("+sh"), codec.removesuffix("+sh")
     if codec not in ("zlib", "lz4", "lz4hc", "zstd"):
@@ -205,25 +216,31 @@ def _unpack(stored: bytes, compression: str, subblocks, expected: int, path) -> 
     numbers = _numbers(rest, 2 if shuffled else 1, path)
     if numbers[0] != expected or (shuffled and not 0 < numbers[1] <= 16):
         raise XisfError(f"{path}: the compression does not match the image")
+    if subblocks is not None and subblocks.count(":") >= _MAX_SUBBLOCKS:
+        raise XisfError(f"{path}: too many subblocks")
     pairs = ([(len(stored), expected)] if subblocks is None
              else [_numbers(part.replace(",", ":"), 2, path) for part in subblocks.split(":")])
+    if not all(c and u for c, u in pairs):
+        raise XisfError(f"{path}: an empty subblock")
     if sum(c for c, _ in pairs) != len(stored) or sum(u for _, u in pairs) != expected:
         raise XisfError(f"{path}: the subblocks do not add up")
-    plain, at = bytearray(), 0
+    plain, at, out = bytearray(expected), 0, 0
+    whole = memoryview(stored)
     for packed_size, plain_size in pairs:
-        part = stored[at:at + packed_size]
+        part = whole[at:at + packed_size]
         at += packed_size
-        if subblocks is not None and packed_size == plain_size:  # kept as it was: compressing gained nothing
-            plain += part
-            continue
         try:
             made = _decompress(codec, part, plain_size)
+            if len(made) != plain_size:
+                raise ValueError("a subblock does not unpack to its stated size")
         except Exception as error:  # each library has its own
-            raise XisfError(f"{path}: the pixels cannot be decompressed ({error})") from error
-        if len(made) != plain_size:
-            raise XisfError(f"{path}: a subblock does not unpack to its stated size")
-        plain += made
-    return _unshuffle(plain, numbers[1]) if shuffled else bytes(plain)
+            if packed_size != plain_size:
+                raise XisfError(f"{path}: the pixels cannot be decompressed ({error})") from error
+            made = part  # kept as it was: compressing gained nothing
+        plain[out:out + plain_size] = made
+        out += plain_size
+        del made  # as large as the image: not to be held beside its unshuffled copy
+    return _unshuffle(plain, numbers[1]) if shuffled else plain
 
 
 def _decompress(codec: str, part: bytes, size: int) -> bytes:
@@ -245,10 +262,12 @@ def _decompress(codec: str, part: bytes, size: int) -> bytes:
         return bytes(made)
 
 
-def _unshuffle(data: bytearray, item: int) -> bytes:
+def _unshuffle(data: bytearray, item: int) -> bytearray:
     whole = len(data) // item * item
-    out = np.frombuffer(data, np.uint8, whole).reshape(item, -1).T.tobytes()
-    return out + bytes(data[whole:])
+    out = bytearray(data)  # its bytes past the last whole item stay where they are
+    shuffled = np.frombuffer(data, np.uint8, whole).reshape(item, -1)
+    np.frombuffer(out, np.uint8, whole).reshape(-1, item)[:] = shuffled.T
+    return out
 
 
 def _fits_header(image, dtype, width, height, channels, path) -> fits.Header:
@@ -345,7 +364,10 @@ def _image_properties(header: fits.Header) -> str:
         else:
             out.append(f'<Property id="{identifier}" type="{kind}" value={quoteattr(str(value))}/>')
 
-    for identifier, keyword, kind in (("Instrument:ExposureTime", "EXPOSURE", "Float32"),
+    # the total exposure of a stack is not the frames' own, so a master states only the latter
+    one = header.get("NCOMBINE", 1) == 1
+    for identifier, keyword, kind in (("Instrument:FrameExposureTime", "EXPOSURE", "Float32"),
+                                      *((("Instrument:ExposureTime", "EXPOSURE", "Float32"),) if one else ()),
                                       ("Instrument:Filter:Name", "FILTER", "String"),
                                       ("Observation:Object:Name", "OBJECT", "String"),
                                       ("Instrument:Camera:XBinning", "XBINNING", "Int32"),
@@ -363,7 +385,7 @@ def _image_properties(header: fits.Header) -> str:
     return "".join(out)
 
 
-def write(path, data: np.ndarray, header: fits.Header, *, creator: str = "subexpert") -> None:
+def write(path, data: np.ndarray, header: fits.Header, *, creator: str = f"{COMMAND} {__version__}") -> None:
     """Write one monochrome image with its FITS header to a new file. Floating point pixels are stated to span 0 to 1
     and are written unscaled; where there is no data (NaN) they are written as 0, as other programs expect."""
     data = np.asarray(data)
@@ -372,7 +394,7 @@ def write(path, data: np.ndarray, header: fits.Header, *, creator: str = "subexp
     if data.dtype.kind == "f":
         sample, bounds = "Float32", ' bounds="0:1"'
         data = np.where(np.isfinite(data), data, 0).astype("<f4")
-    elif data.dtype in (np.uint8, np.uint16):
+    elif data.dtype.kind == "u" and data.dtype.itemsize <= 2:
         sample, bounds = f"UInt{8 * data.dtype.itemsize}", ""
         data = data.astype(data.dtype.newbyteorder("<"))
     else:
@@ -389,7 +411,7 @@ def write(path, data: np.ndarray, header: fits.Header, *, creator: str = "subexp
                  f'checksum="sha1:{hashlib.sha1(pixels).hexdigest()}">'
                  f"{_keywords(header)}{_image_properties(header)}</Image>")
         metadata = (f'<Property id="XISF:CreationTime" type="TimePoint" value="{created}"/>'
-                    f'<Property id="XISF:CreatorApplication" type="String">{escape(creator)}</Property>'
+                    f'<Property id="XISF:CreatorApplication" type="String">{escape(_printable(creator))}</Property>'
                     f'<Property id="XISF:BlockAlignmentSize" type="UInt16" value="{_ALIGN}"/>'
                     + (f'<Property id="XISF:CreatorOS" type="String">{system}</Property>' if system else ""))
         return ('<?xml version="1.0" encoding="UTF-8"?>\n'

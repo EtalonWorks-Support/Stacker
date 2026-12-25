@@ -250,6 +250,24 @@ When the tool fails in a way that looks like its own fault, or the user wants so
 GitHub issue for them: <https://github.com/EtalonWorks-Support/SubExpert/issues/new/choose> has a short form for a bug, a feature request and other feedback. Do not file one
 without their word, and put no file paths, places or names of theirs in it that they have not agreed to.
 
+## A stretched copy to look at
+
+When the images are for looking at, or the user wants to see a result, make a stretched copy. The linear masters stay as
+they are, and everything measured is measured on them.
+
+```bash
+subexpert-stretch --image PROJECT/masters/NAME_Ha.fits --out PROJECT/stretched --json
+```
+
+Settings are worked out from the image, so run the defaults first and read the JSON:
+
+- `black_clipped` fails: raise `--shadows` by 0.7, at most to 5.
+- `bright_fraction` above 0.01, or the target's core is the subject: try `--curve asinh`. `bright_tail` of 3 or more says
+  there are compact bright things, which stars alone can cause.
+- A calmer background: `--target 0.125`; faint signal shows less.
+- Several filters of one target whose relative brightness matters: give them together with `--link`; a faint filter may
+  then look nearly empty.
+
 ## Exit statuses
 
 | Status | Code | What to do |

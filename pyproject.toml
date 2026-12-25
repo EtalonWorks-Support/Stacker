@@ -20,6 +20,7 @@ subexpert-region = "subexpert.region:main"
 subexpert-match = "subexpert.match:main"
 subexpert-masters = "subexpert.masters:main"
 subexpert-history = "subexpert.history:main"
+subexpert-stretch = "subexpert.stretch:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]

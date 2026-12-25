@@ -18,11 +18,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from stacker.stars import sky_level
+
 _VOTE_STARS = 100
 _VOTE_BIN = 8.0
 _MIN_MATCHED = 10
 _MAX_RMS = 1.0
 CLAMPING = 0.3
+CLAMP_FLOOR = 1.0  # in sky noises: negative lobes that carry less than this are noise, not ringing
 _STRIP_ROWS = 256
 
 
@@ -123,9 +126,12 @@ def _lanczos3(t: np.ndarray) -> np.ndarray:
     return np.sinc(t) * np.sinc(t / 3.0)
 
 
-def _interpolate(weights, values) -> np.ndarray:
+def _interpolate(weights, values, floor: float) -> np.ndarray:
     """Six samples interpolated along one axis, clamped: where the negative lobes carry ``CLAMPING`` or more of the
-    positive sum (the ring around a sharp star), only the positive terms are used."""
+    positive sum and more than ``floor`` (the ring around a sharp star), only the positive terms are used.
+
+    Without the floor, a sky near zero, where the sums are all noise, is clamped on one side of zero only, which
+    raises it."""
     positive, negative, weight_pos, weight_neg = (np.zeros(values[0].shape, np.float32) for _ in range(4))
     for w, value in zip(weights, values):
         term = w * value
@@ -134,7 +140,7 @@ def _interpolate(weights, values) -> np.ndarray:
         negative -= np.where(up, 0, term)
         weight_pos += np.where(up, w, 0)
         weight_neg -= np.where(up, 0, w)
-    ringing = negative >= CLAMPING * np.abs(positive)
+    ringing = (negative >= CLAMPING * np.abs(positive)) & (negative > floor)
     return np.where(ringing, positive / weight_pos, (positive - negative) / (weight_pos - weight_neg))
 
 
@@ -143,6 +149,7 @@ def warp(image: np.ndarray, transform: Transform, shape, *, rows_per_strip: int 
     NaN where the kernel reaches outside the frame."""
     height, width = image.shape
     out = np.full(shape, np.nan, np.float32)
+    floor = CLAMP_FLOOR * sky_level(image)[1]
     for y0 in range(0, shape[0], rows_per_strip):
         yy, xx = np.mgrid[y0:min(y0 + rows_per_strip, shape[0]), 0:shape[1]].astype(np.float64)
         u, v = transform.apply(xx, yy)
@@ -152,9 +159,9 @@ def warp(image: np.ndarray, transform: Transform, shape, *, rows_per_strip: int 
         du, dv = (u[inside] - iu).astype(np.float32), (v[inside] - iv).astype(np.float32)
         wx = [_lanczos3(du - k).astype(np.float32) for k in range(-2, 4)]
         wy = [_lanczos3(dv - k).astype(np.float32) for k in range(-2, 4)]
-        rows = [_interpolate(wx, [image[iv + j, iu + i] for i in range(-2, 4)]) for j in range(-2, 4)]
+        rows = [_interpolate(wx, [image[iv + j, iu + i] for i in range(-2, 4)], floor) for j in range(-2, 4)]
         strip = np.full(xx.shape, np.nan, np.float32)
-        strip[inside] = _interpolate(wy, rows)
+        strip[inside] = _interpolate(wy, rows, floor)
         out[y0:y0 + strip.shape[0]] = strip
     return out
 

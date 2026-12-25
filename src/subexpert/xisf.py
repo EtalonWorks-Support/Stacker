@@ -43,7 +43,7 @@ _SIGNATURE = b"XISF0100"
 _NAMESPACE = "http://www.pixinsight.com/xisf"
 _MAX_HEADER = 16 << 20     # bytes of XML; a header with a large astrometric solution is some hundred kilobytes
 _MAX_SUBBLOCKS = 4096
-_MAX_PIXELS = 1 << 30      # bytes of one decoded image
+_MAX_PIXELS = 1 << 30      # bytes of one image unpacked from a compressed or embedded block; else the file bounds it
 _ALIGN = 4096
 _FORMATS = {"UInt8": ("u1", 8), "UInt16": ("u2", 16), "UInt32": ("u4", 32),
             "Float32": ("f4", -32), "Float64": ("f8", -64)}
@@ -143,8 +143,6 @@ def _shape(image, path):
         raise XisfError(f"{path}: only two-dimensional images are supported, not geometry {image.get('geometry')!r}")
     width, height, channels = map(int, parts)
     dtype = np.dtype(_FORMATS[name][0])
-    if width * height * channels * dtype.itemsize > _MAX_PIXELS:
-        raise XisfError(f"{path}: the image is too large")
     return dtype, width, height, channels
 
 
@@ -170,6 +168,9 @@ def _numbers(text: str, count: int, path) -> list[int]:
 def _block(file, image, expected: int, after_header: int, size: int, path) -> bytes | bytearray | memoryview:
     """The image's pixels as ``expected`` bytes: found, checked against any checksum, and unpacked."""
     location, holder = image.get("location", ""), image
+    packed = image.get("compression") is not None or not location.startswith("attachment:")
+    if expected > (_MAX_PIXELS if packed else size):
+        raise XisfError(f"{path}: the image is too large")
     if location.startswith("attachment:"):
         position, stored_size = _numbers(location.removeprefix("attachment:"), 2, path)
         if position < after_header or position + stored_size > size or stored_size > expected + (1 << 20):
@@ -435,6 +436,8 @@ def write(path, data: np.ndarray, header: fits.Header, *, creator: str = f"{COMM
 def write_copy(path) -> Path:
     """An XISF copy of the FITS image at ``path``, beside it."""
     data, header = fits.getdata(path, header=True)
+    if str(header.get("IMAGETYP", "")).strip().title() == "Master Flat":
+        data = data / data.max()  # a flat's scale means nothing, and other software expects 0 to 1
     copy = Path(path).with_suffix(".xisf")
     write(copy, data, header)
     return copy

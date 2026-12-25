@@ -97,6 +97,11 @@ def master(paths, scratch=None) -> np.ndarray:
 def master_flat(paths, bias: np.ndarray, scratch=None) -> np.ndarray:
     """The flat of one filter: bias subtracted, each frame scaled to the common median, combined, mean 1."""
     if (given := _built(paths)) is not None:
+        if frames.is_xisf(paths[0]):  # other software, and our own copy, may scale an XISF flat as they please
+            mean = given.mean(dtype=np.float64)
+            if not mean > 0:
+                raise frames.PixelError(f"{paths[0]} is not a flat: its mean is not above zero")
+            given = given / np.float32(mean)
         return given
     offset = float(np.median(bias[::8, ::8]))
     with _stacked(paths, scratch) as stack:

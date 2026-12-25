@@ -94,7 +94,7 @@ Python 3.11 or later. From a clone of this repository:
     pip install .
 
 or `uv tool install .`. Without cloning:
-`uv tool install git+https://github.com/EtalonWorks-Support/Stacker`. It needs NumPy, SciPy, Astropy and drizzle.
+`uv tool install git+https://github.com/EtalonWorks-Support/Stacker`. It needs NumPy, SciPy, Astropy, drizzle, and lz4 and zstandard for compressed XISF.
 
 ## Usage
 
@@ -285,8 +285,9 @@ to be its copy and is passed over.
 `--xisf`, on `subexpert` and `subexpert-masters`, also writes each master as XISF beside the FITS file, for further
 processing elsewhere. It does this for the master and its autocrop and drizzle images, and for calibration masters; the
 variance, coverage, mask and weight files stay FITS. The copy is linear, 32-bit float, unscaled, with the same
-keywords. Where no frame covers, it holds 0 in place of NaN. It states its range as 0 to 1, and a few bright star cores
-can be above 1; they are written as they are.
+keywords. Where no frame covers, it holds 0 in place of NaN. It states its range as 0 to 1; a few bright star cores of
+a master can be above 1, and they are written as they are. The copy of a master flat is scaled to lie within 0 to 1, and
+an XISF master flat given to a run is brought to a mean of 1.
 
 `subexpert-stretch` reads XISF images too. `subexpert-match` and `subexpert-region` read FITS.
 
@@ -554,4 +555,4 @@ the separate `star-catalog-v1` release are dedicated to the public domain under
 Source Catalog, selected and repackaged by EtalonWorks LLC without endorsement by NASA or Caltech.
 
 The tool needs no Gaia data. The table meant for use is the 2MASS Point Source Catalog. The package imports nothing outside itself but NumPy, SciPy,
-Astropy and drizzle (all BSD-3).
+Astropy, drizzle, zstandard (all BSD-3) and lz4 (BSD).

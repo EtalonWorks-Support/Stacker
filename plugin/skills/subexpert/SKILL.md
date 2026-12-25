@@ -1,6 +1,6 @@
 ---
 name: subexpert
-description: Calibrate and stack raw monochrome astronomy frames (FITS lights, flats, darks, bias) into linear master images with the EtalonWorks™ SubExpert command-line tool (subexpert). Use when asked to stack, integrate or calibrate astrophotography or telescope frames, or to make masters from a night's lights.
+description: Calibrate and stack raw monochrome astronomy frames (FITS or XISF lights, flats, darks, bias) into linear master images with the EtalonWorks™ SubExpert command-line tool (subexpert). Use when asked to stack, integrate or calibrate astrophotography or telescope frames, or to make masters from a night's lights.
 license: Apache-2.0
 ---
 
@@ -311,7 +311,7 @@ group that stays at one place, or lies along the frame's edge, is usually a star
 
 ## Looking at a piece of an image
 
-You cannot read FITS directly. `subexpert-region` writes a square of a frame or master as a PNG you can view, with
+You cannot read FITS directly, and `subexpert-region` and `subexpert-match` read FITS only, not XISF. `subexpert-region` writes a square of a frame or master as a PNG you can view, with
 statistics as JSON. The square is 16 to 1024 px: there is no preview of a whole frame. Use it to check a master, or to look into a listed outlier before deciding about it:
 
 ```bash

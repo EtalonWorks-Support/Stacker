@@ -21,10 +21,11 @@ from pathlib import Path
 
 import numpy as np
 
-from . import calibrate, frames
+from . import calibrate, frames, xisf
 
 # a master is good only for the code that built it
-_CODE = hashlib.sha256(b"".join(Path(m.__file__).read_bytes() for m in (calibrate, frames))).hexdigest()
+_CODE_FILES = [Path(m.__file__) for m in (calibrate, frames, xisf)]
+_CODE = hashlib.sha256(b"".join(path.read_bytes() for path in _CODE_FILES)).hexdigest()
 
 
 def fingerprint(paths, *also) -> str:

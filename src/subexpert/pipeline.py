@@ -746,7 +746,7 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
     # each finished filter's master, variance, coverage and mask wait there until the end; cropped, one more copy
     frames_on_disk += (3.75 if settings.autocrop else 2.75) * len(counts)
     if xisf_copies:
-        frames_on_disk += len(_copied_kinds(settings)[:2]) * len(counts) + (finer ** 2 * len(counts) if finer else 0)
+        frames_on_disk += (1 + settings.autocrop + (finer or 0) ** 2) * len(counts)
     # before the lights, the raw frames of one calibration set, with the masters made so far
     frames_on_disk = max(frames_on_disk, 0.5 * calibration + sum(len(v) for v in found.flats.values()))
     return {"object": obj,

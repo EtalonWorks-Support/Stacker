@@ -70,6 +70,9 @@ def scan(sources, *, imagetyp: str, obj: str | None = None) -> list[RawFrame]:
             paths += _listed(source)
         else:
             paths.append(source)
+    # named one by one, as a shell's pattern does, a FITS file and its XISF copy are still one frame
+    fits_named = {(p.resolve().parent, p.stem) for p in paths if not is_xisf(p)}
+    paths = [p for p in paths if not (is_xisf(p) and (p.resolve().parent, p.stem) in fits_named)]
     found, seen = [], set()
     for path in sorted(set(paths)):
         if (resolved := path.resolve()) in seen:  # one file given twice, spelled two ways
@@ -102,6 +105,8 @@ def is_master(header) -> bool:
 def read_raw(path) -> np.ndarray:
     """The frame's pixels as stored ADU (``uint16``)."""
     data = read_pixels(path)
+    if data.ndim != 2:
+        raise PixelError(f"{path} is not a monochrome frame of two dimensions")
     if data.dtype != np.uint16:  # anything else is converted only when no value changes
         if data.dtype.kind == "f":
             raise PixelError(f"{path} has floating point pixels, not a camera's raw counts")

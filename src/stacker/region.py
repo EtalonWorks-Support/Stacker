@@ -500,7 +500,7 @@ def main(argv=None) -> int:
     parser.add_argument("--pixel", nargs=2, type=float, metavar=("X", "Y"), help="the middle, in image pixels from 0")
     parser.add_argument("--radec", nargs=2, type=float, metavar=("RA", "DEC"), help="the middle, in degrees")
     parser.add_argument("--item", help="the middle: a listed outlier of the report")
-    parser.add_argument("--size", type=int, default=SIZE, help=f"side of the square in pixels (default {SIZE})")
+    parser.add_argument("--size", type=int, default=SIZE, help=f"side of the square in pixels, {SIZE_MIN} to {SIZE_MAX} (default {SIZE})")
     parser.add_argument("--compare", action="store_true", help="the same sky from every frame beside the master")
     parser.add_argument("--cutout", action="store_true", help="also write the pixels as FITS with their coordinates")
     parser.add_argument("--out", required=True, help="folder for the outputs")

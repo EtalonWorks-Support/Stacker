@@ -1,0 +1,256 @@
+---
+name: psf-stack
+description: Calibrate and stack raw monochrome astronomy frames (FITS lights, flats, darks, bias) into linear master images with the psf-stack command-line tool. Use when asked to stack, integrate or calibrate astrophotography or telescope frames, or to make masters from a night's lights.
+license: Apache-2.0
+---
+
+# Stacking with psf-stack
+
+`psf-stack` turns one target's raw monochrome lights into one linear master per filter, with variance, coverage and mask
+files and a JSON report. Stacking itself makes no network call and overwrites nothing.
+
+> This skill and the tool are a work in progress. Where this file and the tool's `--describe` or `--help` differ, trust
+> the tool.
+
+Work in this order: get the tool; find the frames; **ask what the images are for**; get the calibration masters; get a
+star table; dry run; run; read the result.
+
+## 1. Get the tool
+
+```bash
+psf-stack --describe     # inputs, settings, outputs and exit statuses as JSON; trust it over this file
+```
+
+If the command is missing, ask the user before installing it (Python 3.11 or later):
+
+```bash
+uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx install git+https://...
+```
+
+## 2. Find the inputs
+
+- Lights, flats, darks and bias are FITS files. Read their headers to sort them; do not guess from file names. For one
+  line per file, which needs nothing installed:
+
+  ```bash
+  for f in FOLDER/*.fit*; do
+    printf '%s: ' "$f"
+    head -c 28800 "$f" | fold -w 80 | grep -aE "^(IMAGETYP|OBJECT|FILTER|EXPOSURE|CCD-TEMP|GAIN|OFFSET|XBINNING|READOUTM|DATE-OBS) *=" | cut -d/ -f1 | tr -s ' ' | tr '\n' ' '
+    echo
+  done
+  ```
+
+  Lights also need `RA`, `DEC`, `SCALE` (arcsec per pixel), `ANGLE`, `EGAIN` and `DATE-OBS`.
+- `IMAGETYP` must read `LIGHT`, `FLAT`, `DARK` or `BIAS` (any case), or `MASTER FLAT` and so on for a master. A folder is
+  searched itself, not its subfolders: name every folder that holds frames.
+- One run stacks one `OBJECT`. Run again for each target.
+- Never change the raw frames. If a header is wrong or missing, tell the user; with their agreement, edit copies in a new
+  folder and stack those.
+
+## 3. Ask what the images are for
+
+Unless the user has already said, ask once, before choosing settings:
+
+> Are these images for scientific work (measurements, discovery, training data), or for pleasing pictures you will
+> process further?
+
+Then say which settings you will use and why. Where nothing below says otherwise, leave the default: nobody has shown
+another value to be better.
+
+| | Scientific | Pleasing pictures |
+| :-- | :-- | :-- |
+| `--sharpness` (narrower stars against noise) | 0, the default: the deepest master | 0.5. On one field it narrowed stars 5 to 10 % for 3 to 6 % more noise; 1 gave 8 to 18 % for 10 to 20 % more |
+| Star sizes between filters | leave alone | `--match-star-sizes` (closes about a third of the gap), then `psf-stack-match` for colour (below) |
+| `--autocrop` | only if a tool downstream needs no empty edges | yes |
+| `--drizzle` | only if `drizzle_advice` is above 1 (below) | the same; the gain is small |
+| `--local-normalization plane` | when the sky's gradient differs between nights (moonlight, another part of the sky) | the same. It is off by default; on one field without such trouble it changed almost nothing |
+| Listed outliers | review them before accepting the removals; they may be what the user is looking for | the default removal is usually right |
+| Darks of another exposure or temperature | prefer to get matching darks; if scaling, say so with the results | scaling is usually good enough within the limits below |
+
+Colour matching, for pictures only. It blurs, so its files are not for measurement; leave luminance out to keep it
+sharp:
+
+```bash
+psf-stack-match --report masters/M_74_report.json --filters Red Green Blue --out matched
+```
+
+## 4. Calibration masters
+
+Master bias, darks and flats are the starting point. If the user has them, give their folders. If there are only raw
+calibration frames, build the masters once and use them for every target:
+
+```bash
+psf-stack-masters --bias raw/bias --darks raw/dark --flats raw/flat --out calibration --json
+```
+
+It writes `master_bias.fits`, a `master_dark_{exposure}s.fits` for each exposure and a `master_flat_{filter}.fits` for
+each filter; add `--nightly-flats` for one flat per filter and night. Then give `--flats calibration
+--darks calibration --bias calibration`. A master made by other software may lack headers the checks need: prefer to
+build from raw frames. (`--cache FOLDER` on `psf-stack` is another way: it keeps the masters a run builds.)
+
+- **Darks** should match the lights' exposure and temperature, and darks and bias the lights' gain, offset, binning and
+  readout mode.
+- **Flats.** Each filter gets one flat combined from all the nights' flats. `--nightly-flats` gives each light its own
+  night's flat, and the combined flat to a night without its own (`flat_warning` names such nights; `flat_nights` in a
+  dry run says which flat each takes, and is empty without the option). With flats of one night only it changes nothing.
+  Use it when dust or the camera's angle changed between nights. The tool cannot tell whether flats fit: if the camera,
+  filters or focuser were taken off between the flats and the lights, or you cannot tell, ask the user.
+
+### Darks of another exposure or temperature
+
+A run stops when no dark has the lights' exposure, and leaves out a light whose sensor temperature is more than 2 °C
+from the darks'. Tell the user first, and ask whether matching darks exist or can be taken. If not, `--scale-darks`
+scales another dark's current by a factor measured on the sensor's hot pixels. It needs the bias; gain, offset, binning
+and readout mode must still match; a matching dark is always used as it is; lights more than 10 °C from every dark are
+left out. Scaling up and down both work, and a longer dark is the better source.
+
+After the run, read each filter's `dark_factor` values and `dark_warning`, and **warn the user**:
+
+- whenever darks were scaled at all, if the images are for scientific work: say from which exposure or temperature, and
+  by what factor;
+- whenever there is a `dark_warning`: a factor outside 0.5 to 2, a dark scaled up from a shorter one (its noise is
+  scaled up too), a light more than 5 °C from its dark (checked only on simulated darks), or a factor taken from the
+  exposure ratio because there were too few hot pixels;
+- if the camera has amplifier glow (a bright patch at an edge or corner of the darks): scaling does not correct it.
+
+What has been checked: one cooled camera, darks of 120 to 300 s scaled to 180 s, factors 0.6 to 1.5, where the result
+matched the real dark closely. Anything beyond that is untested.
+
+## 5. Get a star table
+
+The plate solve needs the positions of stars around the target.
+
+**The all-sky bands** (the published star catalogue). Ask for the user's latitude (south is negative), or, without it,
+take the band the target's `DEC` falls in (`s90`, `s60`, `s30`, `n00`, `n30`, `n60`, each 30 degrees up from the name):
+
+```bash
+psf-stack-fetch --out stars --latitude 45 --json
+psf-stack-fetch --out stars --bands n30 --json
+```
+
+Then give `--catalogue stars`. All-sky use takes all six bands; the four a mid-latitude site can see are about 0.8 GB,
+kept in the `--out` folder and reused for every target. If the field reaches a band that is not there, the dry run names it. If the download cannot be
+made, make a table of the field instead.
+
+**A table of one field**, from the 2MASS catalogue at IRSA. This sends the target's coordinates to IRSA: tell the user.
+Take `RA` and `DEC` (degrees) from a light's header, and a radius in arcsec of 0.75 times the frame's diagonal in pixels
+(from `NAXIS1`, `NAXIS2`) times `SCALE`, at most 3600 (IRSA's limit: for a field wider than that allows, say that the sky coordinates may be less
+precise towards the edges). In `objstr` the `+` between the two numbers is a space; a southern declination
+keeps its minus sign, as in `objstr=83.82+-5.39`:
+
+```bash
+curl -fsS -o field-TARGET.tbl "https://irsa.ipac.caltech.edu/cgi-bin/Gator/nph-query?catalog=fp_psc&spatial=cone&objstr=RA+DEC&radius=RADIUS&radunits=arcsec&outfmt=1&selcols=ra,dec,j_m"
+```
+
+Name the file for the target and do not write over one that exists. A good file starts with `\` lines and a column
+header; IRSA reports an error, such as too large a radius, as text in the file while `curl` still succeeds.
+
+## 6. Dry run
+
+```bash
+psf-stack --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
+    --catalogue stars --out masters --dry-run --json
+```
+
+With a field table, give its file to `--catalogue` in place of `stars`. It reads headers, writes nothing, and gives for each filter the number of lights, flats and darks that would be used, the
+lights left out and why, the temporary disk and the memory. Check that the frame counts are what you expect and that the machine has the memory
+and disk (it does not look at what is free: `df` and `free` do). The temporary files go in a `.stack-*` folder inside `--out`, removed when the run ends; a run that is killed
+outright can leave one behind, to be removed by hand once no run is using it; the masters take 4 bytes a pixel
+each. It does not look at pixels, so it cannot say whether frames will
+register or the field will solve.
+
+## 7. Run
+
+```bash
+psf-stack --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
+    --catalogue stars --out masters --json
+```
+
+Allow about 10 to 15 seconds a light for a 26-megapixel camera (some 25 minutes for 120 lights): use a long timeout or
+run it in the background. Progress and the settings go to standard error with `--json`. Settings besides those chosen
+in step 3:
+
+- Satellite trails are looked for in every run. If there are trails and they matter, run again with `--mask-trails` into
+  a new `--out` folder, and deliver that set. `trails_passing` often fails a trail that is gone, because stars and
+  structure lie along it: look at one or two with `psf-stack-region` rather than rerunning to make them pass.
+- Leave the rejection settings at their defaults unless the user asks; `--describe` lists them all.
+- Each frame's `fwhm_px`, `eccentricity` and `relative_snr` are in the report. To leave bad frames out, set
+  `--max-fwhm` or `--max-eccentricity`; `excluded` then says which and why.
+- Undersampled stars (under 3 px wide) with 15 or more dithered frames may gain a little from drizzle: read
+  `drizzle_advice` in the summary, and rerun with `--drizzle auto` (or a scale) if it advises more than 1.
+
+## 8. Read the result
+
+Standard output is one JSON object. Before saying the run went well, check:
+
+- `astrometry.warning`: not null means the masters' sky coordinates need checking. The pixels are unaffected.
+  `astrometry.n_matched` and `median_residual_arcsec` say how good the solve was.
+- `excluded`: lights left out, with the reason. Report them.
+- `outliers`: how many differences were listed and how many were `removed` from the masters. Report both (below).
+- For each filter: `frames_used`; `rejected_fraction`, the share of pixels rejected; `median_noise`, on the masters' 0 to
+  1 scale (times 65535 for ADU), which has no good or bad value by itself; `trails`, the trails found, and
+  `trails_passing`, those shown to be gone from the master. A trail that does not pass means "look there", not proof that
+  some is left, and none found does not prove there is none.
+- `dark_warning` and `flat_warning`, where present (step 4).
+- Star widths come in three measures that do not agree with each other: each frame's `fwhm_px` (in the report),
+  `star_size.fwhm_px` (stars on the finished master) and `drizzle_advice.fwhm_px` (the typical frame). Compare only like
+  with like.
+
+Tell the user where the masters and the report are, and what was left out.
+
+## Exit statuses
+
+| Status | Code | What to do |
+| --: | :-- | :-- |
+| 0 | `ok` | Read the result. |
+| 1 | `internal` | Read the traceback on standard error; out of memory and cut-short files land here. |
+| 2 | `usage` | Fix the command line. |
+| 3 | `inputs` | The message names the problem: missing or mismatched calibration frames, too few lights, or an output that exists. |
+| 4 | `astrometry` | Check the star table covers the field (a missing band is named with the command to get it) and that `RA`, `DEC`, `SCALE` are right. |
+| 5 | `settings` | Fix the setting or the `--config` file. |
+| 6 | `header` | A frame lacks a header; the message names both. Do not invent values without the user's say. |
+| 7 | `io` | A file or folder cannot be read or written; check the path named. |
+
+If an output exists, choose a new `--out` folder; delete old results only if the user asks.
+
+## Limits to tell the user about
+
+Monochrome cameras only; no blind solving; tested on one telescope and camera; see
+<https://github.com/EtalonWorks-Support/Stacker#limits-today> for how precise the sky coordinates can be expected to be.
+
+## Listed outliers
+
+A run writes `{object}_outliers.json`: what differs between frames and is not clearly a satellite trail, cosmic ray or
+hot pixel. The `--json` summary gives the counts and the strongest five; read the file for the rest. The tool does not
+identify anything: you decide. Look at `lineup` (a steady mover over three or more frames), `length_arcsec` and
+`angle_deg` (a short streak), `near_star` (often only a seeing change), `significance`, `removed` and `in_stack`. By
+default a listed item away from stars is removed from the master (that frame's pixels only). To change that, rerun into a
+new `--out` with `--keep-flagged` (keep all), or `--keep-outlier ID` / `--remove-outlier ID`, once per item. `--flag-sigma` sets the sensitivity (higher lists fewer);
+`--min-trail-length` (arcsec) sets from which length a trail is taken as a satellite's.
+
+## Looking at a piece of an image
+
+You cannot read FITS directly. `psf-stack-region` writes a square of a frame or master as a PNG you can view, with
+statistics as JSON. The square is 16 to 1024 px: there is no preview of a whole frame. Use it to check a master, or to look into a listed outlier before deciding about it:
+
+```bash
+psf-stack-region --image masters/M_74_Lum.fits --pixel 2000 1500 --size 128 --out look --json
+psf-stack-region --report masters/M_74_report.json --item Lum-3-3833-2661 --compare --out look --json
+```
+
+- View the `picture` file (and `comparison`, the same sky from every frame; its panels are listed in order, the master
+  first).
+- **`region` statistics are of the extracted pixels only. `whole_image` statistics are of the whole image.** Never report
+  one as the other; say which you are quoting.
+- A `psf` with `fwhm_px` null means too few stars there; read its `reason`. Do not fill it from `whole_image`.
+- Frame panels of a comparison are raw frames (ADU, not calibrated) resampled to the master's grid; the master is in
+  ADU/65535.
+- Write each look to a new `--out` folder, or to one that does not hold its files; nothing is overwritten.
+- `std` and `robust_sigma` include galaxies, nebulae and stars. For noise quote `noise_from_variance` (a psf-stack
+  master), of the same block; the report's `median_noise` is a whole-image figure.
+- A `psf` with a `caution` rests on few or disagreeing stars: say so, or take a larger `--size`. The default 64 px often
+  holds too few stars; 512 or more usually holds enough.
+- To compare a region with the image, use this tool's `region` and `whole_image`: the run report's own widths are measured
+  differently.
+- With `--item`, `region` is the box around the item, not the item: the item's own numbers are in `item`.
+

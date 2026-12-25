@@ -160,7 +160,7 @@ def fetch(out, url: str, sha256: str) -> bool:
                 received += len(chunk)
                 if total and 10 * received // total > tenth:
                     tenth = 10 * received // total
-                    print(f"{received / 1e9:.2f} of {total / 1e9:.2f} GB", file=sys.stderr, flush=True)
+                    print(f"{out.name}: {received / 1e9:.2f} of {total / 1e9:.2f} GB", file=sys.stderr, flush=True)
         if total and received < total:
             raise OSError(f"the download stopped after {received} of {total} bytes")
         if digest.hexdigest() != sha256:

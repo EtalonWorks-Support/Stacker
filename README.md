@@ -451,6 +451,12 @@ Survey, which is a joint project of the University of Massachusetts and the Infr
 Center/California Institute of Technology, funded by the National Aeronautics and Space Administration and the National
 Science Foundation. (Skrutskie et al. 2006, AJ 131, 1163.)
 
+## Using it from an AI agent
+
+[`plugin/skills/psf-stack/SKILL.md`](plugin/skills/psf-stack/SKILL.md) is a skill file that tells an AI agent how to use
+these tools: the calibration masters, what to ask you first, when scaled darks deserve a warning, and how to read the
+result. It is a work in progress, as the tools are.
+
 ## Open source
 
 `psf-stack` is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 EtalonWorks LLC (see [NOTICE](NOTICE)).

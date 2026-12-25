@@ -14,7 +14,7 @@ The tuning inputs have a flag each and can be kept in a JSON file given with `--
 | `signal_term` | `--signal-term` | 0.5 | `noise-model`: tolerated change of bright signal, as a fraction of it |
 | `protect_peak_sigma` | `--protect-peak-sigma` | 50 | `noise-model`: stars this many sky σ high are never clipped |
 | `protect_radius_fwhm` | `--protect-radius-fwhm` | 2 | `noise-model`: radius protected around such a star, in FWHM |
-| `scale_darks` | `--scale-darks` | false | where no dark has a light's exposure or temperature, scale another (below) |
+| `scale_darks` | `--scale-darks` | false | where no dark has a light's exposure or temperature, scale another ([darks](calibration.md#darks-of-another-exposure-or-temperature)) |
 | `hot_sigma` | `--hot-sigma` | 5 | master dark pixels this far above its median are replaced |
 | `temperature_tolerance` | `--temperature-tolerance` | 2 | degrees C a light or the bias may differ from the darks |
 | `sharpness` | `--sharpness` | 0 | 0 to 1: how much narrower stars raise a frame's weight |
@@ -43,7 +43,7 @@ A run first prints each setting's current value beside its default.
 
 ## Rejection
 
-Rejection never touches the cores of bright stars, and on bright signal it removes only large excesses, so a trail crossing a galaxy or star can remain unless it is masked (below).
+With the default `noise-model`, rejection does not touch the cores of bright stars, and on bright signal it removes only large excesses, so a trail crossing a galaxy or star can remain unless you use `--mask-trails` ([satellite trails](trails-and-differences.md)).
 
 `noise-model` allows for seeing that changes from frame to frame: from each frame's measured star width, a sharper frame may stand higher at a star's peak and a broader one in a star's wings before it counts as an outlier.
 
@@ -57,7 +57,7 @@ The report gives for every frame its star width (`fwhm_px`), `eccentricity` (the
 
 ## Star sizes across filters
 
-Stars that come out wider through one filter than another leave coloured rims when the masters are combined. `--filter-sharpness NAME=F` gives one filter its own factor, and `--match-star-sizes` chooses every filter's factor to bring the masters' star widths as close as weighting can: no master gets narrower than its sharpest weighting allows, and none is weighted to be wider. Matching replaces `sharpness` for every filter it does not find set by `--filter-sharpness`; a filter set that way keeps its factor and the others aim at its width. With one filter there is nothing to match. For each filter the report gives `star_size` (the factor, the width predicted at 0 and at the factor, the width measured on the master, and the noise against factor 0), and `star_size_ratio`, the widest over the narrowest. On real frames of four filters this closed about a third of the gap.
+Stars that come out wider through one filter than another leave coloured rims when the masters are combined. `--filter-sharpness NAME=F` gives one filter its own factor, and `--match-star-sizes` chooses every filter's factor to bring the masters' star widths as close as weighting can: no master gets narrower than its sharpest weighting allows, and none is weighted to be wider. A filter set with `--filter-sharpness` keeps its factor and the others aim at its width; for the rest, matching replaces `sharpness`. With one filter there is nothing to match. For each filter the report gives `star_size` (the factor, the width predicted at 0 and at the factor, the width measured on the master, and the noise against factor 0), and `star_size_ratio`, the widest over the narrowest. On real frames of four filters this closed about a third of the gap.
 
 ## Autocrop
 

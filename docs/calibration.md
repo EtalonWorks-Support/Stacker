@@ -24,7 +24,7 @@ subexpert --lights raw/light --object "My target" --flats calibration --darks ca
     --catalogue stars/ --out masters/
 ```
 
-It writes `master_bias.fits`, one `master_dark_{exposure}s.fits` for each exposure and one `master_flat_{filter}.fits` for each filter (with `--nightly-flats`, one for each filter and night). Each records the camera settings, temperature, exposure, filter and date of its frames, so a later run checks them against the lights as it checks raw frames. A run takes a master wherever it takes the raw frames of one set, and gives the same pixels; it refuses a set given both ways. With master flats and darks, `--bias` is not needed. Flats need the bias, raw or master. `--describe` prints the interface and `--json` the result.
+It writes `master_bias.fits`, one `master_dark_{exposure}s.fits` for each exposure and one `master_flat_{filter}.fits` for each filter (with `--nightly-flats`, one for each filter and night). Each records the camera settings, temperature, exposure, filter and date of its frames, so a later run checks them against the lights as it checks raw frames. A run takes a master wherever it takes the raw frames of one set, and gives the same pixels; it refuses a set given both ways. With master flats and darks, `--bias` is not needed, unless darks are scaled. Flats need the bias, raw or master. `--describe` prints the interface and `--json` the result.
 
 ## Darks of another exposure or temperature
 

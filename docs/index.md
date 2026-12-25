@@ -12,5 +12,5 @@ SubExpert turns one target's raw frames into linear, calibrated masters, one per
 - [Plate solving and its accuracy](plate-solving.md)
 - [Satellite trails and differences between frames](trails-and-differences.md)
 - [After stacking](after-stacking.md)
-- [The project's history](history.md)
+- [The history of your processing](history.md)
 - [Using SubExpert from an AI agent](agents.md)

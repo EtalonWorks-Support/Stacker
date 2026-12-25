@@ -2,15 +2,13 @@
 
 > **Work in progress.** SubExpert is not released yet. Commands, settings, output formats and results may still change.
 
-## For agents
-
 ```bash
 subexpert --describe             # inputs, settings, outputs and exit statuses as JSON; no other argument needed
 subexpert ... --dry-run --json   # the checks a run makes, what it would write, the temporary disk it needs
 subexpert ... --json             # one JSON object on standard output; progress on standard error
 ```
 
-With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, and then the astrometry (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames, outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs. A failure is `{"status": "error", "code": ..., "message": ...}`, and the exit status says which kind it was, with or without `--json`:
+With `--json` a success is `{"status": "ok", ...}`: for each filter the master's path, the frames used, the mean rejected fraction, the master's median noise (0 to 1 scale) and its satellite trail counts, then the listed differences between frames (`outliers`: counts, how many were removed, and the five strongest), then the astrometry (with its `warning`), the lights left out and the report's path. A dry run adds `"dry_run": true` and lists frames, outputs, `temporary_disk_bytes` and `peak_memory_bytes` instead. The memory is an estimate fitted to measured runs. A failure is `{"status": "error", "code": ..., "message": ...}`, and the exit status says which kind it was, with or without `--json`:
 
 | Exit status | Code | Meaning |
 | --: | :-- | :-- |

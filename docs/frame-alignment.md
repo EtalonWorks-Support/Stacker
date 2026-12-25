@@ -1,6 +1,6 @@
 # How SubExpert aligns frames
 
-> **Work in progress.** SubExpert is not released yet, and what this page describes may still change.
+> **Work in progress.** SubExpert is not released yet. Commands, settings, output formats and results may still change.
 
 Before frames can be combined, each star has to land on the same pixel in every one of them. This page says how SubExpert does that, and where the method stops.
 
@@ -8,7 +8,7 @@ Before frames can be combined, each star has to land on the same pixel in every 
 
 - One frame is chosen as the reference, and **every frame of every filter is matched to it**, so the masters of all filters share one pixel grid.
 - Frames are matched **by the stars in them**, not by plate solving each frame.
-- Each frame gets its own **projective** fit, which covers more than an affine one.
+- Each frame gets its own fit, **projective** when at least 20 stars match, which covers more than an affine one.
 - Each frame is **resampled once**, straight onto the reference grid.
 - A frame whose stars cannot be matched well enough is **left out**, and the report says why.
 
@@ -37,13 +37,13 @@ First, a rough position:
 - The camera angle in the two frames' `ANGLE` headers gives the rotation between them, so frames taken after a meridian flip match like any others. Both directions of rotation are tried.
 - The shift is found by voting: every pairing of the brightest stars suggests an offset, and the offset suggested most often wins. This copes with large dithers and with pointing that drifted between nights.
 
-Then the fit is refined in steps. In each step every reference star is paired with the nearest star in the frame, pairs that are too far apart are dropped, and the fit is calculated again from the rest. The allowed distance gets tighter at each step. The first steps use an affine fit, and the later ones a projective fit when at least 20 stars match.
+Then the fit is refined in steps. In each step every reference star is paired with the nearest star in the frame, pairs that are too far apart are dropped, and the fit is calculated again from the rest. The allowed distance tightens from 12 pixels to 2. The first steps use an affine fit, and the later ones a projective fit when at least 20 stars match.
 
 ## 4. Affine and projective fits
 
 An **affine** transformation can shift, rotate, scale and shear. Straight lines stay straight and parallel lines stay parallel.
 
-A **projective** transformation does all of that and also allows the slight keystone shape you get when one image plane is tilted against another: parallel lines may converge. It is the fit SubExpert uses for the final match.
+A **projective** transformation does all of that and also allows the slight keystone shape you get when one image plane is tilted against another: parallel lines may converge. SubExpert uses it for the final match when at least 20 stars match, and an affine fit otherwise.
 
 Each frame has its own fit, so a small difference in scale between filters, or between frames, is taken up too.
 
@@ -74,5 +74,7 @@ Plate solving does **not** align the frames. It is used once, on the reference f
 - **The 1 pixel limit is an average** over the matched stars. It does not promise that every corner fits that well.
 - **The report does not yet give each frame's leftover error.**
 - **The masters keep the reference frame's distortion.** Distortion terms in the header describe it; the pixels are not straightened.
-- Every frame needs an `ANGLE` header, and all frames in a run must be the same size.
+- Every light needs an `ANGLE` header, and all frames in a run must be the same size.
 - SubExpert has been tested on one telescope and camera only.
+
+[All documentation](index.md)

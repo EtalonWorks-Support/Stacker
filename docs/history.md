@@ -1,4 +1,4 @@
-# The project's history
+# The history of your processing
 
 > **Work in progress.** SubExpert is not released yet. Commands, settings, output formats and results may still change.
 

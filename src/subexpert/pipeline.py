@@ -34,7 +34,7 @@ from astropy.time import Time
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_dilation
 
-from . import __version__, astrometry, cache, calibrate, combine, crop, drizzle, flatsets, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails, xisf
+from . import __version__, astrometry, cache, calibrate, combine, crop, disk, drizzle, flatsets, frames, localnorm, memory, nights, outliers, register, stars, starsize, trails, xisf
 from .names import COMMAND
 from .publishing import publish_all
 from .settings import FLATS_FOR, Settings
@@ -199,11 +199,13 @@ def _calibrate_one(job, masters_dir: str):
 def _warp_one(job, stack_path: str, flags_path: str, shape, keep_calibrated: bool = False):
     index, calibrated, transform, hot_path = job
     stack = np.load(stack_path, mmap_mode="r+")
+    disk.reserve_frame(stack, index)
     stack[index] = register.warp(np.load(calibrated), transform, shape)
     stack.flush()
     flags = (np.load(_saturated_path(calibrated)) * np.uint8(combine.SATURATED_BIT)
              | np.load(hot_path) * np.uint8(combine.REPAIRED_BIT))
     warped = np.load(flags_path, mmap_mode="r+")
+    disk.reserve_frame(warped, index)
     warped[index] = register.warp_nearest(flags, transform, shape)
     warped.flush()
     if not keep_calibrated:  # drizzle reads the frame's own pixels later
@@ -634,6 +636,11 @@ def _check_writable(folder: Path) -> None:
         raise OSError(f"cannot write in {folder}: {nearest} is not a folder that can be written to")
 
 
+def _leftovers(out: Path) -> list:
+    """The temporary folders in ``out`` that are still there."""
+    return sorted(p for p in out.glob(".stack-*") if p.is_dir())
+
+
 def _copied_kinds(settings) -> list:
     """The endings of the masters that may have an XISF copy."""
     return ["", *(["_autocrop"] if settings.autocrop else []), *(["_drizzle"] if settings.drizzle != "off" else [])]
@@ -649,6 +656,9 @@ def _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xi
     for name, warning in found.flat_warnings.items():
         print(f"{COMMAND}: warning: {name}: {warning}", file=sys.stderr, flush=True)
     by_filter = found.lights
+    for folder in _leftovers(out):
+        print(f"{COMMAND}: warning: {folder} was left by an earlier run that was killed; delete it to free its "
+              "space, unless that run is still going", file=sys.stderr, flush=True)
     for frame in (f for members in by_filter.values() for f in members):
         _need([frame], *_LIGHT_NUMBERS, "DATE-OBS")
         try:
@@ -720,19 +730,23 @@ def _light_ranges(found: _Inputs, name: str, stacked=None) -> list:
     return out
 
 
-def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None,
-         xisf_copies: bool = False) -> dict:
-    """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
-    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xisf_copies)
-    found = prepared.found
-    exposures = {name: float(members[0].header["EXPOSURE"]) for name, members in found.lights.items()}
+def _size(found: _Inputs) -> tuple:
     header = next(iter(found.lights.values()))[0].header
-    width, height = int(header["NAXIS1"]), int(header["NAXIS2"])
-    frame_bytes = width * height * 4
+    return int(header["NAXIS1"]), int(header["NAXIS2"])
+
+
+def _finer(settings: Settings) -> float | None:
+    """The drizzle scale a run may take; 0 for none."""
+    return {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
+
+
+def _temporary_bytes(found: _Inputs, settings: Settings, xisf_copies: bool) -> int:
+    """The most temporary disk a run takes."""
+    width, height = _size(found)
     calibration = max(len(found.bias), *(len(v) for v in found.darks.values()),
                       *(len(v) for by_night in found.flats.values() for v in by_night.values()))
     counts = [len(members) for members in found.lights.values()]
-    finer = {"off": 0.0, "auto": 2.0}.get(settings.drizzle) if settings.drizzle in ("off", "auto") else float(settings.drizzle)
+    finer = _finer(settings)
     # the calibrated lights, each with its saturation mask, the registered frames of the filter with the most, and the
     # flats. One filter is calibrated at a time, unless star sizes are matched, which needs them all first
     calibrated = sum(counts) if settings.match_star_sizes else max(counts)
@@ -749,6 +763,32 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
         frames_on_disk += (1 + settings.autocrop + (finer or 0) ** 2) * len(counts)
     # before the lights, the raw frames of one calibration set, with the masters made so far
     frames_on_disk = max(frames_on_disk, 0.5 * calibration + sum(len(v) for v in found.flats.values()))
+    return int(frames_on_disk * width * height * 4)
+
+
+def _short_of_disk(needed: int, free: int, out) -> str | None:
+    if free >= needed:
+        return None
+    return (f"the run may need {needed / 1e9:.1f} GB of temporary disk and {free / 1e9:.1f} GB is free in {out}; "
+            "it starts all the same, and stops if the disk fills")
+
+
+def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Settings = Settings(), keep=None,
+         xisf_copies: bool = False) -> dict:
+    """What ``run`` would do with the same inputs, after the same checks, without doing or writing any of it."""
+    prepared = _prepare(lights, obj, flats, darks, bias, catalogue, out, settings, keep, xisf_copies)
+    found = prepared.found
+    exposures = {name: float(members[0].header["EXPOSURE"]) for name, members in found.lights.items()}
+    width, height = _size(found)
+    frame_bytes = width * height * 4
+    calibration = max(len(found.bias), *(len(v) for v in found.darks.values()),
+                      *(len(v) for by_night in found.flats.values() for v in by_night.values()))
+    counts = [len(members) for members in found.lights.values()]
+    finer = _finer(settings)
+    needed = _temporary_bytes(found, settings, xisf_copies)
+    free = disk.free_bytes(out)
+    if warning := _short_of_disk(needed, free, out):
+        print(f"{COMMAND}: warning: {warning}", file=sys.stderr, flush=True)
     return {"object": obj,
             "filters": {name: {"lights": len(members), "exposure_s": exposures[name],
                                "flats": len({p for v in found.flats[name].values() for p in v}),
@@ -765,7 +805,10 @@ def plan(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Sett
             "excluded": found.excluded,
             "calibration_match": {"checked": found.checked, "not_checked": found.not_checked},
             "outputs": [str(p) for p in (*prepared.targets, prepared.report_file)],
-            "temporary_disk_bytes": int(frames_on_disk * frame_bytes),
+            "temporary_disk_bytes": needed,
+            "free_disk_bytes": free,
+            **({"disk_warning": warning} if warning else {}),
+            **({"leftover_temporary": [str(p) for p in left]} if (left := _leftovers(prepared.out)) else {}),
             "peak_memory_bytes": memory.peak_bytes(width, height, lights=max(counts), calibration=calibration,
                                                    rejection=settings.rejection, drizzle=finer)}
 
@@ -780,8 +823,11 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
     report_file, targets = prepared.report_file, prepared.targets
     by_filter, flats_by_filter, dark_paths, bias_paths = found.lights, found.flats, found.darks, found.bias
     out.mkdir(parents=True, exist_ok=True)
+    needed = _temporary_bytes(found, settings, xisf_copies)
+    if warning := _short_of_disk(needed, disk.free_bytes(out), out):
+        print(f"{COMMAND}: warning: {warning}", file=sys.stderr, flush=True)
 
-    with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, \
+    with tempfile.TemporaryDirectory(dir=out, prefix=".stack-") as temporary, disk.told(out, needed), \
             ProcessPoolExecutor(_WORKERS, mp_context=multiprocessing.get_context(_start_method())) as pool:
         temporary = Path(temporary)
         kept = cache.Cache(keep)
@@ -1027,17 +1073,23 @@ def _remove_flagged(stack, detections, spare, chosen: dict, keep_flagged: bool) 
     shape = stack.shape[1:]
     left = sum(np.isfinite(frame).astype(np.uint16) for frame in stack)
     out = []
+
+    def spared(i, mask):
+        if isinstance(spare, np.memmap):
+            disk.reserve_frame(spare, i, mask.any(axis=1))
+        spare[i][mask] = True
+
     for i, items in enumerate(detections):
         kept = np.zeros(shape, bool)  # what the caller named to keep, out of a neighbour's reach
         for item in items:
             if (i, item) in chosen["keep"] and (i, item) not in chosen["remove"]:
                 kept[item.pixels(shape)] = True
-        spare[i][kept] = True
+        left_in = kept.copy()
         for item in (d for d in items if d.category is None or d.by_length):
             named = (i, item) in chosen["remove"]
             if not named and ((i, item) in chosen["keep"] or keep_flagged):
                 if item.category is None:
-                    spare[i][item.pixels(shape)] = True
+                    left_in[item.pixels(shape)] = True
             elif named or not item.near_star:
                 ys, xs = item.pixels(shape)
                 take = np.isfinite(stack[i][ys, xs]) & (left[ys, xs] > 1) & ~kept[ys, xs]
@@ -1046,9 +1098,14 @@ def _remove_flagged(stack, detections, spare, chosen: dict, keep_flagged: bool) 
                 left[ys, xs] -= 1
                 if ys.size:
                     out.append((i, item, ys, xs))
+        spared(i, left_in)
+    crowded = np.zeros(shape, bool)
     for _, _, ys, xs in out:
         few = left[ys, xs] <= 2
-        spare[:, ys[few], xs[few]] = True
+        crowded[ys[few], xs[few]] = True
+    if crowded.any():
+        for i in range(len(spare)):
+            spared(i, crowded)
     return out
 
 
@@ -1302,6 +1359,8 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
     rejected = None
     if settings.drizzle != "off" or listed:
         rejected = np.lib.format.open_memmap(rejected_path, "w+", bool, (len(registered), *shape))
+        for i in range(len(registered)):  # the combine writes every frame's part of it
+            disk.reserve_frame(rejected, i)
     result = combine.combine(np.load(stack_path, mmap_mode="r"), rejected_out=rejected, scales=scales, offsets=offsets,
                              sigmas=sigmas,
                              gain=gain, sky=sky, protect=protect, rejection=settings.rejection,

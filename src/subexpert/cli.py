@@ -324,7 +324,8 @@ def _describe_plan(plan: dict) -> str:
     lines.append(f"{plan['bias']} bias frames")
     lines += [f"left out: {e['file']}: {e['reason']}" for e in plan["excluded"]]
     lines.append(f"{len(plan['outputs'])} files would be written; about "
-                 f"{plan['temporary_disk_bytes'] / 1e9:.1f} GB of temporary disk and "
+                 f"{plan['temporary_disk_bytes'] / 1e9:.1f} GB of temporary disk "
+                 f"({plan['free_disk_bytes'] / 1e9:.1f} GB free) and "
                  f"{plan['peak_memory_bytes'] / 1e9:.1f} GB of memory")
     return "\n".join(lines)
 

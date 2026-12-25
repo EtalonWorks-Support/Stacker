@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from . import frames, memory
+from . import disk, frames, memory
 
 _MAD_TO_SIGMA = 1.4826
 # the pixels a dark's factor is measured on: this far above the sensor's usual dark current, in its spread and at least
@@ -56,9 +56,10 @@ def load_stack(paths, path=None) -> np.ndarray:
     first = frames.read_raw(paths[0])
     shape = (len(paths), *first.shape)
     stack = np.empty(shape, np.uint16) if path is None else np.lib.format.open_memmap(path, "w+", np.uint16, shape)
-    stack[0] = first
-    for i, frame in enumerate(paths[1:], 1):
-        stack[i] = frames.read_raw(frame)
+    for i, frame in enumerate(paths):
+        if path is not None:
+            disk.reserve_frame(stack, i)
+        stack[i] = first if i == 0 else frames.read_raw(frame)
     return stack
 
 

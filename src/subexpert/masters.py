@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from . import __version__, calibrate, frames, history, nights, pipeline, stopping, xisf
+from . import __version__, calibrate, disk, frames, history, nights, pipeline, stopping, xisf
 from .names import COMMAND, MASTERS
 from .publishing import publish_all
 
@@ -116,7 +116,7 @@ def build(*, bias=None, darks=None, flats=None, out, nightly_flats: bool = False
     pipeline._check_writable(out)
     out.mkdir(parents=True, exist_ok=True)
     written = []
-    with tempfile.TemporaryDirectory(dir=out, prefix=".masters-") as temporary:
+    with tempfile.TemporaryDirectory(dir=out, prefix=".masters-") as temporary, disk.told(out):
         temporary = Path(temporary)
         offset = calibrate.master([f.path for f in bias_frames], scratch=temporary) if flats else None
         for name, (kind, members) in sets.items():

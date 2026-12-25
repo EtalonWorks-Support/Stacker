@@ -154,7 +154,7 @@ flat each night takes.
 **Matching flats to lights.** A dry run with `--json` reports what there is to match them by. `flat_sets` lists every
 set of flats: the night it was taken, its folders, the first and last file of each filter, and the focus position,
 temperatures and camera settings from the headers. A night's flats are one set, named by its date, unless their file
-names tell two sets of one filter apart, and each is then named by the date and the name (`2026-09-09/M 74`). Each
+names tell two sets of one filter apart, and each is then named by the date and the name (`2026-09-09/M 31`). Each
 filter's `light_ranges` gives for every night of lights the first and last file, the camera's angle and focus, and the
 files of the flats it would take. `not_taken` names files that lie inside a range (by capture time) without being part
 of it, and `missing_numbers` the frame numbers no file has. `--flats-for 2026-09-07=2026-10-14` gives the lights of one

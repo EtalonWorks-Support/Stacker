@@ -176,10 +176,20 @@ subexpert --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIA
 ```
 
 With a field table, give its file to `--catalogue` in place of `stars`. It reads headers, writes nothing, and gives for each filter the number of lights, flats and darks that would be used, the
-lights left out and why, the temporary disk and the memory. Check that the frame counts are what you expect and that the machine has the memory
-and disk (it does not look at what is free: `df` and `free` do). The temporary files go in a `.stack-*` folder inside `--out`, removed when the run ends; a run that is killed
-outright can leave one behind, to be removed by hand once no run is using it; the masters take 4 bytes a pixel
-each. It does not look at pixels, so it cannot say whether frames will
+lights left out and why, the temporary disk the run needs and what is free in `--out`, and the memory. Check that the frame counts are what you expect and that the machine has the memory
+(`free` says what there is). A `disk_warning` means the disk looks short: tell the user, and free space or give another `--out`; the run is not refused, and one that does fill the disk stops
+and says so. The temporary files go in a `.stack-*` folder inside `--out`, removed when the run ends; a run that is killed
+outright can leave one behind, which later runs name in `leftover_temporary` and never delete: ask the user before removing it, once no run is using it. The masters take 4 bytes a pixel
+each.
+
+It also gives `calibration_dates`: the first and last evening of the lights, bias, darks and each filter's flats, and the nearest and farthest number of days between them and the lights. Show the user
+these dates. There is no age at which calibration frames stop being good; the user knows what has changed since. A master carries the date of one of its frames only, and `first` is null where no date
+can be read.
+
+Where it says `temperature_left_out`, some lights are not at the darks' temperature. Say how many, how many `--scale-darks` could try and whether there are bias frames, and that scaling across
+temperatures has been tested only on simulated darks. Do not say scaling would recover them; it is the user's choice.
+
+ It does not look at pixels, so it cannot say whether frames will
 register or the field will solve.
 
 ### Choose the flats and show them

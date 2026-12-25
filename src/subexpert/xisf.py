@@ -167,7 +167,7 @@ def _numbers(text: str, count: int, path) -> list[int]:
     return [int(p) for p in parts]
 
 
-def _block(file, image, expected: int, after_header: int, size: int, path) -> bytes | bytearray:
+def _block(file, image, expected: int, after_header: int, size: int, path) -> bytes | bytearray | memoryview:
     """The image's pixels as ``expected`` bytes: found, checked against any checksum, and unpacked."""
     location, holder = image.get("location", ""), image
     if location.startswith("attachment:"):
@@ -208,7 +208,7 @@ def _block(file, image, expected: int, after_header: int, size: int, path) -> by
     return stored
 
 
-def _unpack(stored, compression: str, subblocks, expected: int, path) -> bytearray:
+def _unpack(stored, compression: str, subblocks, expected: int, path):
     codec, _, rest = compression.partition(":")
     shuffled, codec = codec.endswith("+sh"), codec.removesuffix("+sh")
     if codec not in ("zlib", "lz4", "lz4hc", "zstd"):
@@ -224,7 +224,7 @@ def _unpack(stored, compression: str, subblocks, expected: int, path) -> bytearr
         raise XisfError(f"{path}: an empty subblock")
     if sum(c for c, _ in pairs) != len(stored) or sum(u for _, u in pairs) != expected:
         raise XisfError(f"{path}: the subblocks do not add up")
-    plain, at, out = bytearray(expected), 0, 0
+    plain, at, out = bytearray(expected) if len(pairs) > 1 else None, 0, 0
     whole = memoryview(stored)
     for packed_size, plain_size in pairs:
         part = whole[at:at + packed_size]
@@ -237,7 +237,10 @@ def _unpack(stored, compression: str, subblocks, expected: int, path) -> bytearr
             if packed_size != plain_size:
                 raise XisfError(f"{path}: the pixels cannot be decompressed ({error})") from error
             made = part  # kept as it was: compressing gained nothing
-        plain[out:out + plain_size] = made
+        if plain is None:
+            plain = made  # the whole block: no copy of it is needed
+        else:
+            plain[out:out + plain_size] = made
         out += plain_size
         del made  # as large as the image: not to be held beside its unshuffled copy
     return _unshuffle(plain, numbers[1]) if shuffled else plain
@@ -262,7 +265,7 @@ def _decompress(codec: str, part: bytes, size: int) -> bytes:
         return bytes(made)
 
 
-def _unshuffle(data: bytearray, item: int) -> bytearray:
+def _unshuffle(data, item: int) -> bytearray:
     whole = len(data) // item * item
     out = bytearray(data)  # its bytes past the last whole item stay where they are
     shuffled = np.frombuffer(data, np.uint8, whole).reshape(item, -1)

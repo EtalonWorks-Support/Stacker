@@ -65,7 +65,7 @@ surrounding frame pixels with a Lanczos-3 kernel.
 
 - Each frame is resampled **once**, directly from its calibrated pixels. There is no intermediate rotated or shifted
   copy.
-- A sharp kernel like this can leave dark rings around stars. Where its negative side would dominate, SubExpert uses
+- A sharp kernel like this can leave dark rings around stars. Where its negative side would take away a large part of the value, SubExpert uses
   only the positive side instead.
 - Where a frame does not cover the reference grid, it contributes nothing.
 - Interpolation makes neighbouring pixels share some of their noise. This is true of any stacker that resamples.

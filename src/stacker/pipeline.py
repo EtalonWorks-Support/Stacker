@@ -150,6 +150,13 @@ def _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, f
     median_path, reference_path = temporary / "median.npy", temporary / "sky.npy"
     median = combine.levelled_median(stack, scales, offsets, meshes, reference)
     np.save(median_path, median)
+    bright = None
+    if flag_sigma:
+        saturated = np.zeros(median.shape, bool)
+        for flags in np.load(temporary / "flags.npy", mmap_mode="r"):
+            saturated |= flags & combine.SATURATED_BIT > 0
+        sky_sigma = float(np.median(np.asarray(sigmas) * np.asarray(scales)))
+        bright = outliers.bright_places(median, reference, saturated, sky_sigma, fwhm)
     # the field's own stars: what moves or flashes is not in the median
     static = stars.detect(np.where(np.isfinite(median), median, 0)) if flag_sigma else None
     del median
@@ -164,7 +171,7 @@ def _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, f
     median_path.unlink()
     reference_path.unlink()
     count_path.unlink()
-    return ([t for t, _ in found], [d for _, d in found], static,
+    return ([t for t, _ in found], [d for _, d in found], static, bright,
             (meshes, reference))  # the sky as it was before any masking
 
 
@@ -737,11 +744,12 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                        "min_trail_length_arcsec": settings.min_trail_length,
                        "min_trail_length_px": round(settings.min_trail_length / scale, 1),
                        "total": len(flagged), "near_star": sum(t["near_star"] for t in flagged),
+                       "removed": sum(bool(t["removed"]) for t in flagged),
                        "set_aside": set_aside, "not_found": not_found, "lineup_limit": outliers.LINKED,
                        "not_tried_for_lineup": untried, "items": flagged, "long_streaks": long_streaks}
             (temporary / outliers_path(out, obj).name).write_text(json.dumps(listing, indent=1) + "\n")
             report["outliers"] = {"file": str(outliers_path(out, obj)), "strongest": flagged[:5],
-                                  **{k: listing[k] for k in ("total", "near_star", "set_aside", "not_found")},
+                                  **{k: listing[k] for k in ("total", "near_star", "removed", "set_aside", "not_found")},
                                   "long_streaks": long_streaks}
         if settings.autocrop:
             try:
@@ -1003,7 +1011,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
     egain = float(anchor_frame.raw.header["EGAIN"])
     sigmas, gain = [frame.stars.sigma for frame, _ in registered], egain * frames.FULL_SCALE
     fwhm = float(np.median([n["fwhm_px"] for n in numbers]))
-    found, detections, static, sky = _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, fwhm,
+    found, detections, static, bright, sky = _search_trails(stack_path, temporary, scales, offsets, sigmas, gain, pool, fwhm,
                                             settings.flag_sigma if settings.flag_outliers else 0)
     min_length = settings.min_trail_length / float(anchor_frame.raw.header["SCALE"])
     found = [[t for t in frame_trails if t.length >= min_length] for frame_trails in found]
@@ -1023,7 +1031,7 @@ def _stack_filter(registered, measured, reference, name, temporary, shape, prote
         flags = np.load(flags_path, mmap_mode="r")
         for i, ((frame, _), items) in enumerate(zip(registered, detections)):
             outliers.classify(items, long_trails=found[i], repaired=flags[i] & combine.REPAIRED_BIT > 0, fwhm=fwhm,
-                              min_length=min_length, shape=shape, stars_x=np.concatenate([static.x, static.saturated_x]),
+                              min_length=min_length, shape=shape, bright=bright, stars_x=np.concatenate([static.x, static.saturated_x]),
                               stars_y=np.concatenate([static.y, static.saturated_y]))
         del flags
         groups = outliers.line_up(detections, [_minutes(f.raw.header) for f, _ in registered], fwhm)

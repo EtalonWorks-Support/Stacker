@@ -23,6 +23,7 @@ from scipy import ndimage
 
 from . import trails
 
+_BRIGHT = 50.0          # sky sigma above the sky from which a place of the median counts as a bright source
 _PAD = 3                # px around a detection that are measured with it
 _SHARP_PEAK = 5.0       # sigma a pixel needs before the detection can be called a cosmic ray
 _NEAR = 3.0             # star widths from a bright star within which a detection is marked as near it
@@ -111,8 +112,18 @@ def find(residual: np.ndarray, difference: np.ndarray, fwhm: float, flag_sigma: 
     return out
 
 
+def bright_places(median: np.ndarray, reference: np.ndarray, saturated: np.ndarray, sigma: float,
+                  fwhm: float) -> np.ndarray:
+    """Where an item is beside something bright that every frame has: within ``_NEAR`` star widths of a pixel the
+    median of the frames holds ``_BRIGHT`` sky noises above the sky, or of one ``saturated`` in any frame. The star
+    list alone misses a star that stands on a galaxy or nebula."""
+    with np.errstate(invalid="ignore"):
+        bright = (median - reference > _BRIGHT * sigma) | saturated
+    return ndimage.maximum_filter(bright, size=2 * int(round(_NEAR * fwhm)) + 1)
+
+
 def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm: float, min_length: float,
-             stars_x, stars_y, shape) -> None:
+             stars_x, stars_y, shape, bright: np.ndarray | None = None) -> None:
     """Give each detection of one frame its category and its nearest star. ``long_trails`` are the frame's satellite
     trails, ``repaired`` its hot pixels on the reference grid and ``min_length`` the px from which a streak is a
     satellite's (0: no streak is, unless the trail search says so)."""
@@ -132,6 +143,8 @@ def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm:
         if len(stars_x):
             item.nearest_star = float(np.sqrt(((stars_x - item.x) ** 2 + (stars_y - item.y) ** 2).min()))
             item.near_star = item.nearest_star < _NEAR * fwhm
+        if bright is not None and bright[item.ys, item.xs].any():
+            item.near_star = True
 
 
 def streak(item: Detection, fwhm: float) -> bool:

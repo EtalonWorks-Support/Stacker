@@ -220,7 +220,7 @@ def _summary(report: dict, out) -> dict:
                          **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")
-    outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "set_aside", "not_found", "long_streaks")},
+    outliers = {"outliers": {**{k: listed[k] for k in ("file", "total", "near_star", "removed", "set_aside", "not_found", "long_streaks")},
                              "strongest": [{k: item[k] for k in brief} for item in listed["strongest"]]}} if listed else {}
     return {**outliers, "status": "ok", "report": str(pipeline.report_path(out, report["object"])), "filters": filters,
             "astrometry": report["astrometry"], "excluded": report["excluded"],

@@ -2,13 +2,11 @@
 
 > **Work in progress.** SubExpert is not released yet, and what this page describes may still change.
 
-Before frames can be combined, each star has to land on the same pixel in every one of them. This page says how
-SubExpert does that, and where the method stops.
+Before frames can be combined, each star has to land on the same pixel in every one of them. This page says how SubExpert does that, and where the method stops.
 
 ## In short
 
-- One frame is chosen as the reference, and **every frame of every filter is matched to it**, so the masters of all
-  filters share one pixel grid.
+- One frame is chosen as the reference, and **every frame of every filter is matched to it**, so the masters of all filters share one pixel grid.
 - Frames are matched **by the stars in them**, not by plate solving each frame.
 - Each frame gets its own **projective** fit, which covers more than an affine one.
 - Each frame is **resampled once**, straight onto the reference grid.
@@ -20,8 +18,7 @@ Stars are found on calibrated frames, so after bias, dark, flat and hot pixel co
 
 - The sky background is measured over a coarse mesh and subtracted.
 - A lightly smoothed copy of the frame is searched for connected groups of pixels well above its noise.
-- Each star's position is its **weighted centre**: the average position of the light around it, weighted by a soft
-  circular window that is recentred and resized a few times. This places a star to a fraction of a pixel.
+- Each star's position is its **weighted centre**: the average position of the light around it, weighted by a soft circular window that is recentred and resized a few times. This places a star to a fraction of a pixel.
 - Saturated stars are not used to align: a clipped, flat-topped star has a poorly defined centre.
 - Detections much narrower than the frame's stars, such as cosmic rays and remaining hot pixels, are dropped.
 
@@ -29,75 +26,53 @@ Up to 2,000 of the brightest usable stars are kept from each frame.
 
 ## 2. Choosing the reference frame
 
-SubExpert first finds the filter that shows the most stars, judging by a few frames of each. In that filter it takes
-the frame with the narrowest stars among those that show nearly as many stars as the richest one.
+SubExpert first finds the filter that shows the most stars, judging by a few frames of each. In that filter it takes the frame with the narrowest stars among those that show nearly as many stars as the richest one.
 
-`--reference-filter NAME` picks the filter yourself. The frame is still chosen as above. The report names the reference
-filter and frame.
+`--reference-filter NAME` picks the filter yourself. The frame is still chosen as above. The report names the reference filter and frame.
 
 ## 3. Matching a frame to the reference
 
 First, a rough position:
 
-- The camera angle in the two frames' `ANGLE` headers gives the rotation between them, so frames taken after a
-  meridian flip match like any others. Both directions of rotation are tried.
-- The shift is found by voting: every pairing of the brightest stars suggests an offset, and the offset suggested most
-  often wins. This copes with large dithers and with pointing that drifted between nights.
+- The camera angle in the two frames' `ANGLE` headers gives the rotation between them, so frames taken after a meridian flip match like any others. Both directions of rotation are tried.
+- The shift is found by voting: every pairing of the brightest stars suggests an offset, and the offset suggested most often wins. This copes with large dithers and with pointing that drifted between nights.
 
-Then the fit is refined in steps. In each step every reference star is paired with the nearest star in the frame, pairs
-that are too far apart are dropped, and the fit is calculated again from the rest. The allowed distance gets tighter at
-each step. The first steps use an affine fit, and the later ones a projective fit when at least 20 stars match.
+Then the fit is refined in steps. In each step every reference star is paired with the nearest star in the frame, pairs that are too far apart are dropped, and the fit is calculated again from the rest. The allowed distance gets tighter at each step. The first steps use an affine fit, and the later ones a projective fit when at least 20 stars match.
 
 ## 4. Affine and projective fits
 
-An **affine** transformation can shift, rotate, scale and shear. Straight lines stay straight and parallel lines stay
-parallel.
+An **affine** transformation can shift, rotate, scale and shear. Straight lines stay straight and parallel lines stay parallel.
 
-A **projective** transformation does all of that and also allows the slight keystone shape you get when one image
-plane is tilted against another: parallel lines may converge. It is the fit SubExpert uses for the final match.
+A **projective** transformation does all of that and also allows the slight keystone shape you get when one image plane is tilted against another: parallel lines may converge. It is the fit SubExpert uses for the final match.
 
 Each frame has its own fit, so a small difference in scale between filters, or between frames, is taken up too.
 
 ## 5. Resampling
 
-The fit says where each pixel of the reference grid falls in the frame. The value there is interpolated from the
-surrounding frame pixels with a Lanczos-3 kernel.
+The fit says where each pixel of the reference grid falls in the frame. The value there is interpolated from the surrounding frame pixels with a Lanczos-3 kernel.
 
-- Each frame is resampled **once**, directly from its calibrated pixels. There is no intermediate rotated or shifted
-  copy.
-- A sharp kernel like this can leave dark rings around stars. Where its negative side would take away a large part of the value, SubExpert uses
-  only the positive side instead.
+- Each frame is resampled **once**, directly from its calibrated pixels. There is no intermediate rotated or shifted copy.
+- A sharp kernel like this can leave dark rings around stars. Where its negative side would take away a large part of the value, SubExpert uses only the positive side instead.
 - Where a frame does not cover the reference grid, it contributes nothing.
 - Interpolation makes neighbouring pixels share some of their noise. This is true of any stacker that resamples.
 
-With `--drizzle`, the drizzled master is built from the frames' own pixels using the same fits, instead of from the
-resampled frames.
+With `--drizzle`, the drizzled master is built from the frames' own pixels using the same fits, instead of from the resampled frames.
 
 ## 6. When a frame does not fit
 
-A frame is left out if it or the reference has too few stars, if fewer than 10 stars can be matched, or if the matched
-stars remain more than 1 pixel apart on average (root mean square). The report lists each such frame under `excluded`
-with the reason. A filter needs at least three frames that match, or the run stops.
+A frame is left out if it or the reference has too few stars, if fewer than 10 stars can be matched, or if the matched stars remain more than 1 pixel apart on average (root mean square). The report lists each such frame under `excluded` with the reason. A filter needs at least three frames that match, or the run stops.
 
-For the frames that are used, the report records each fit as a 3 by 3 matrix (`transform`) that takes reference pixel
-positions to frame pixel positions.
+For the frames that are used, the report records each fit as a 3 by 3 matrix (`transform`) that takes reference pixel positions to frame pixel positions.
 
 ## 7. Where plate solving comes in
 
-Plate solving does **not** align the frames. It is used once, on the reference frame: its stars are matched to a star
-catalogue, so that the masters carry sky coordinates (WCS) in their headers. Where the field is found to be curved,
-the coordinates include distortion terms (SIP). A plate solution that is off affects those coordinates only, not the
-pixels.
+Plate solving does **not** align the frames. It is used once, on the reference frame: its stars are matched to a star catalogue, so that the masters carry sky coordinates (WCS) in their headers. Where the field is found to be curved, the coordinates include distortion terms (SIP). A plate solution that is off affects those coordinates only, not the pixels.
 
 ## Limits
 
-- **Curved distortion is not corrected between frames.** A projective fit keeps straight lines straight. Optical
-  distortion curves them. It largely cancels when two frames point almost the same way, but less so after a large
-  dither, a change of framing between nights or a meridian flip. Stars near the corners can then be matched less well
-  than stars near the centre.
+- **Curved distortion is not corrected between frames.** A projective fit keeps straight lines straight. Optical distortion curves them. It largely cancels when two frames point almost the same way, but less so after a large dither, a change of framing between nights or a meridian flip. Stars near the corners can then be matched less well than stars near the centre.
 - **The 1 pixel limit is an average** over the matched stars. It does not promise that every corner fits that well.
 - **The report does not yet give each frame's leftover error.**
-- **The masters keep the reference frame's distortion.** Distortion terms in the header describe it; the pixels are not
-  straightened.
+- **The masters keep the reference frame's distortion.** Distortion terms in the header describe it; the pixels are not straightened.
 - Every frame needs an `ANGLE` header, and all frames in a run must be the same size.
 - SubExpert has been tested on one telescope and camera only.

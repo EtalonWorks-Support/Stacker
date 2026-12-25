@@ -4,6 +4,13 @@
 
 SubExpert turns one target's raw frames into linear, calibrated masters, one per filter, from the command line.
 
-- [Overview, install and usage](../README.md)
+- [Overview and install](../README.md)
+- [Running a stack](usage.md)
+- [Calibration](calibration.md)
+- [Settings](settings.md)
 - [How SubExpert aligns frames](frame-alignment.md)
-- [Using SubExpert from an AI agent](../plugin/skills/subexpert/SKILL.md)
+- [Plate solving and its accuracy](plate-solving.md)
+- [Satellite trails and differences between frames](trails-and-differences.md)
+- [After stacking](after-stacking.md)
+- [The project's history](history.md)
+- [Using SubExpert from an AI agent](agents.md)

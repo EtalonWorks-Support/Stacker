@@ -210,6 +210,14 @@ def _fail(args, code: str, message: str) -> int:
     return _EXITS[code][0]
 
 
+def _factors(frames_of_it: list) -> dict:
+    """The range of the factors on the darks' current, where darks could be scaled."""
+    found = sorted(frame["dark_factor"] for frame in frames_of_it if "dark_factor" in frame)
+    if not found:
+        return {}
+    return {"dark_factor": {"min": found[0], "median": found[len(found) // 2], "max": found[-1]}}
+
+
 def _summary(report: dict, out) -> dict:
     """The report cut to what is needed to judge a run."""
     filters = {}
@@ -221,6 +229,7 @@ def _summary(report: dict, out) -> dict:
                          "trails_passing": sum(check["passes"] is True for check in found["trail_check"]),
                          "drizzle_advice": found["drizzle_advice"],
                          "star_size": found["star_size"],
+                         **_factors(found["frames"]),
                          **{key: found[key] for key in ("autocrop", "drizzle", "flat_nights", "flat_warning", "dark_warning") if key in found}}
     brief = ("id", "significance", "length_arcsec", "near_star", "removed", "in_stack", "lineup")
     listed = report.get("outliers")

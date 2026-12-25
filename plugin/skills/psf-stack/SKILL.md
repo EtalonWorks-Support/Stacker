@@ -35,7 +35,7 @@ uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx
   ```bash
   for f in FOLDER/*.fit*; do
     printf '%s: ' "$f"
-    head -c 28800 "$f" | fold -w 80 | grep -aE "^(IMAGETYP|OBJECT|FILTER|EXPOSURE|CCD-TEMP|GAIN|OFFSET|XBINNING|READOUTM|DATE-OBS) *=" | cut -d/ -f1 | tr -s ' ' | tr '\n' ' '
+    head -c 28800 "$f" | fold -w 80 | grep -aE "^(IMAGETYP|OBJECT|FILTER|EXPOSURE|CCD-TEMP|GAIN|OFFSET|XBINNING|YBINNING|READOUTM|DATE-OBS) *=" | cut -d/ -f1 | tr -s ' ' | tr '\n' ' '
     echo
   done
   ```
@@ -53,6 +53,8 @@ Unless the user has already said, ask once, before choosing settings:
 
 > Are these images for scientific work (measurements, discovery, training data), or for pleasing pictures you will
 > process further?
+
+You may fetch the star table and make a dry run first, so that the question rests on what is there.
 
 Then say which settings you will use and why. Where nothing below says otherwise, leave the default: nobody has shown
 another value to be better.
@@ -92,7 +94,8 @@ build from raw frames. (`--cache FOLDER` on `psf-stack` is another way: it keeps
   readout mode.
 - **Flats.** Each filter gets one flat combined from all the nights' flats. `--nightly-flats` gives each light its own
   night's flat, and the combined flat to a night without its own (`flat_warning` names such nights; `flat_nights` in a
-  dry run says which flat each takes, and is empty without the option). With flats of one night only it changes nothing.
+  dry run says which flat each takes, and is empty without the option). With flats of one night only the pixels are the same either way. A night is named by the date of its evening, which may
+  differ from the date in `DATE-OBS`.
   Use it when dust or the camera's angle changed between nights. The tool cannot tell whether flats fit: if the camera,
   filters or focuser were taken off between the flats and the lights, or you cannot tell, ask the user.
 
@@ -104,13 +107,14 @@ scales another dark's current by a factor measured on the sensor's hot pixels. I
 and readout mode must still match; a matching dark is always used as it is; lights more than 10 °C from every dark are
 left out. Scaling up and down both work, and a longer dark is the better source.
 
-After the run, read each filter's `dark_factor` values and `dark_warning`, and **warn the user**:
+After the run, read each filter's `dark_factor` (lowest, median and highest) and `dark_warning`, and **warn the user**:
 
 - whenever darks were scaled at all, if the images are for scientific work: say from which exposure or temperature, and
   by what factor;
 - whenever there is a `dark_warning`: a factor outside 0.5 to 2, a dark scaled up from a shorter one (its noise is
   scaled up too), a light more than 5 °C from its dark (checked only on simulated darks), or a factor taken from the
   exposure ratio because there were too few hot pixels;
+- if a factor is below 0.6 or above 1.5, warned about or not: that is beyond what has been checked;
 - if the camera has amplifier glow (a bright patch at an edge or corner of the darks): scaling does not correct it.
 
 What has been checked: one cooled camera, darks of 120 to 300 s scaled to 180 s, factors 0.6 to 1.5, where the result
@@ -170,8 +174,9 @@ Allow about 10 to 15 seconds a light for a 26-megapixel camera (some 25 minutes 
 run it in the background. Progress and the settings go to standard error with `--json`. Settings besides those chosen
 in step 3:
 
-- Satellite trails are looked for in every run. If there are trails and they matter, run again with `--mask-trails` into
-  a new `--out` folder, and deliver that set. `trails_passing` often fails a trail that is gone, because stars and
+- Satellite trails are looked for in every run. Where they matter, as in most work, add `--mask-trails` from the first
+  run: it leaves out only the pixels of the trails found. (Without it, run again into a new `--out` folder and deliver
+  that set.) `trails_passing` often fails a trail that is gone, because stars and
   structure lie along it: look at one or two with `psf-stack-region` rather than rerunning to make them pass.
 - Leave the rejection settings at their defaults unless the user asks; `--describe` lists them all.
 - Each frame's `fwhm_px`, `eccentricity` and `relative_snr` are in the report. To leave bad frames out, set
@@ -194,7 +199,8 @@ Standard output is one JSON object. Before saying the run went well, check:
 - `dark_warning` and `flat_warning`, where present (step 4).
 - Star widths come in three measures that do not agree with each other: each frame's `fwhm_px` (in the report),
   `star_size.fwhm_px` (stars on the finished master) and `drizzle_advice.fwhm_px` (the typical frame). Compare only like
-  with like.
+  with like. `psf-stack-match` reports a fourth, on the masters it reads. The noise figures of matched files are lower
+  because blurring correlates neighbouring pixels, not because anything was gained: do not quote them as depth.
 
 Tell the user where the masters and the report are, and what was left out.
 
@@ -225,7 +231,9 @@ hot pixel. The `--json` summary gives the counts and the strongest five; read th
 identify anything: you decide. Look at `lineup` (a steady mover over three or more frames), `length_arcsec` and
 `angle_deg` (a short streak), `near_star` (often only a seeing change), `significance`, `removed` and `in_stack`. By
 default a listed item away from stars is removed from the master (that frame's pixels only). To change that, rerun into a
-new `--out` with `--keep-flagged` (keep all), or `--keep-outlier ID` / `--remove-outlier ID`, once per item. `--flag-sigma` sets the sensitivity (higher lists fewer);
+new `--out` with `--keep-flagged` (keep all), or `--keep-outlier ID` / `--remove-outlier ID`, once per item, or many at once as `{"keep_outliers": [...]}` in a `--config` file. A `lineup` is only a suggestion: a
+group that stays at one place, or lies along the frame's edge, is usually a star. Ids under `long_streaks` are not in
+`items`. `--flag-sigma` sets the sensitivity (higher lists fewer);
 `--min-trail-length` (arcsec) sets from which length a trail is taken as a satellite's.
 
 ## Looking at a piece of an image

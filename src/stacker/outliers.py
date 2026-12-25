@@ -24,6 +24,8 @@ from scipy import ndimage
 from . import trails
 
 _BRIGHT = 50.0          # sky sigma above the sky from which a place of the median counts as a bright source
+_SEEING = 0.2           # of a detection's peak: a compact source at least this high in the median can make it, by seeing
+_COMPACT_SIGMA = 5.0    # noise of the median's compact part that such a source stands above
 _PAD = 3                # px around a detection that are measured with it
 _SHARP_PEAK = 5.0       # sigma a pixel needs before the detection can be called a cosmic ray
 _NEAR = 3.0             # star widths from a bright star within which a detection is marked as near it
@@ -122,8 +124,23 @@ def bright_places(median: np.ndarray, reference: np.ndarray, saturated: np.ndarr
     return ndimage.maximum_filter(bright, size=2 * int(round(_NEAR * fwhm)) + 1)
 
 
+def compact_sources(median: np.ndarray, fwhm: float) -> tuple[np.ndarray, float]:
+    """The stars and knots every frame has, wherever they stand: at each pixel the highest compact part of the median
+    of the frames within ``1.5`` star widths, and the height above which it is more than noise. A sharper or broader
+    frame stands above the others around such a source, also where it is too faint for :func:`bright_places` and, on a
+    galaxy or nebula, missing from the star list."""
+    sigma = max(fwhm / 2.3548, 0.8)
+    filled = np.where(np.isfinite(median), median, 0).astype(np.float32)
+    part = ndimage.gaussian_filter(filled, sigma / 2) - ndimage.gaussian_filter(filled, 3 * sigma)
+    part[~np.isfinite(median)] = 0
+    sample = part[::4, ::4][np.isfinite(median[::4, ::4])]
+    noise = float(1.4826 * np.median(np.abs(sample - np.median(sample)))) if sample.size else 0.0
+    return ndimage.maximum_filter(part, size=2 * int(round(1.5 * fwhm)) + 1), _COMPACT_SIGMA * noise
+
+
 def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm: float, min_length: float,
-             stars_x, stars_y, shape, bright: np.ndarray | None = None) -> None:
+             stars_x, stars_y, shape, bright: np.ndarray | None = None,
+             compact: tuple | None = None) -> None:
     """Give each detection of one frame its category and its nearest star. ``long_trails`` are the frame's satellite
     trails, ``repaired`` its hot pixels on the reference grid and ``min_length`` the px from which a streak is a
     satellite's (0: no streak is, unless the trail search says so)."""
@@ -145,6 +162,10 @@ def classify(found: list[Detection], *, long_trails, repaired: np.ndarray, fwhm:
             item.near_star = item.nearest_star < _NEAR * fwhm
         if bright is not None and bright[item.ys, item.xs].any():
             item.near_star = True
+        if compact is not None:
+            height = float(compact[0][item.ys, item.xs].max())
+            if height > compact[1] and height >= _SEEING * item.peak:
+                item.near_star = True
 
 
 def streak(item: Detection, fwhm: float) -> bool:

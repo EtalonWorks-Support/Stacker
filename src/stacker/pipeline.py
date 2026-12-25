@@ -819,6 +819,9 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                        "flats": [str(p) for by_night in flats_by_filter.values()
                                  for p in dict.fromkeys(p for v in by_night.values() for p in v)],
                        "darks": [str(p) for v in dark_paths.values() for p in v], "bias": [str(p) for p in bias_paths],
+                       "flats_taken": {name: {nights.night(f.header) or "undated":
+                                              [str(p) for p in found.flats[name][found.flat_of[f.path]]]
+                                              for f in members} for name, members in by_filter.items()},
                        "catalogue": str(catalogue),
                        "catalogue_version": astrometry.catalogue_version(catalogue)},
             "reference_filter": reference_filter,

@@ -76,6 +76,20 @@ sharp:
 psf-stack-match --report masters/M_74_report.json --filters Red Green Blue --out matched
 ```
 
+### Keep the project's history
+
+Every command records itself in `psf-stack-history.jsonl`, which only grows. Choose one project folder, put the outputs
+inside it, and give `--project FOLDER` on the first command. Say why you chose as you did with `--note` on the command
+that acts on the choice: scientific or pleasing and the user's words for it, flats from another night or target, frames
+left in or out, a setting changed from its default. To add a note on its own, or to review what was done before (do this
+first in a project that has one):
+
+```bash
+psf-stack-history PROJECT
+psf-stack-history PROJECT --show ID
+psf-stack-history PROJECT --add-note "The user asked for pleasing images: sharpness 0.5."
+```
+
 ## 4. Calibration masters
 
 Master bias, darks and flats are the starting point. If the user has them, give their folders. If there are only raw

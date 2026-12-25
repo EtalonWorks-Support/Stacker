@@ -19,9 +19,11 @@ import contextlib
 import json
 import sys
 import traceback
+from dataclasses import asdict
+from pathlib import Path
 
-from . import __version__, astrometry, combine, frames, localnorm, pipeline, settings, stopping
-from .names import COMMAND, FETCH
+from . import __version__, astrometry, combine, frames, history, localnorm, pipeline, settings, stopping
+from .names import COMMAND, FETCH, HISTORY
 
 
 _NUMBERS = {
@@ -115,7 +117,10 @@ def _description(parser) -> dict:
                                     "what was set aside as satellite trail, sensor fault or cosmic ray; long_streaks: those set aside by length "
                                     "alone, with the id that keeps one"},
                           {"file": "{object}_report.json", "holds": "inputs, settings, astrometry and each frame's part",
-                           "unit": None}],
+                           "unit": None},
+                          {"file": history.NAME, "unit": None,
+                           "holds": f"every command of the project, added to and never rewritten; read it with {HISTORY}. "
+                                    "In the output folder unless a history is found above it or --project is given"}],
             "output_names": "in {object} and {filter}, each run of characters other than letters, digits, '.', '+' "
                             "and '-' becomes '_'; a frame with no filter name gives NoFilter",
             "mask_bits": [{"bit": bit, "header_key": key, "meaning": meaning.removeprefix("bit: ")}
@@ -148,6 +153,9 @@ def main(argv=None) -> int:
                         help="print one JSON object on standard output; progress goes to standard error")
     parser.add_argument("--dry-run", action="store_true",
                         help="make the checks a run makes and say what it would do; write nothing")
+    parser.add_argument("--project", help="the project folder whose history this goes in (default: the nearest "
+                                          "history in the output folder or above it, else a new one there)")
+    parser.add_argument("--note", action="append", metavar="TEXT", help="why this was done so, kept in the history")
     tuning = parser.add_argument_group("tuning", "each also a key of the --config file; a flag wins over the file")
     tuning.add_argument("--config", help="JSON file of tuning inputs")
     tuning.add_argument("--rejection", choices=combine.METHODS, help=f"{_OTHERS['rejection']} (default noise-model)")
@@ -176,13 +184,27 @@ def main(argv=None) -> int:
         tuning.add_argument("--" + name.replace("_", "-"), type=float,
                             help=f"{help_text} (default {getattr(settings.Settings(), name):g})")
     args = parser.parse_args(argv)
+    args.record = {}
+    if args.dry_run:  # it changes nothing, and writes nothing
+        return _run(args)
+    with history.recorded(history.locate(args.out, args.project), COMMAND,
+                          sys.argv[1:] if argv is None else argv, args.note) as record:
+        args.record = record
+        record["exit"] = _run(args)
+    return record["exit"]
+
+
+def _run(args) -> int:
     try:
         with stopping.tidily(), contextlib.redirect_stdout(sys.stderr) if args.json else contextlib.nullcontext():
             chosen = settings.load(args.config, {name: getattr(args, name) for name in settings.NAMES})
             print(settings.describe(chosen), flush=True)
             inputs = dict(lights=args.lights, obj=args.object, flats=args.flats, darks=[args.darks], bias=[args.bias] if args.bias else [],
                           catalogue=args.catalogue, out=args.out, settings=chosen, keep=args.cache)
+            args.record.update(_asked(chosen))
             result = pipeline.plan(**inputs) if args.dry_run else pipeline.run(**inputs)
+            if not args.dry_run:
+                args.record.update(_done(result, args.out))
     except (pipeline.StackError, astrometry.AstrometryError, settings.SettingsError, frames.PixelError,
             OSError) as error:
         return _fail(args, _code(error), str(error))
@@ -206,7 +228,34 @@ def _code(error) -> str:
     return "io"
 
 
+def _asked(chosen) -> dict:
+    """The settings of a run for its history: every one, and those that are not the default."""
+    every, usual = asdict(chosen), asdict(settings.Settings())
+    return {"settings": every, "changed_settings": {k: v for k, v in every.items() if v != usual[k]}}
+
+
+def _done(report: dict, out) -> dict:
+    """What a finished run used and wrote, from its report, for the history."""
+    filters = report["filters"]
+    warnings = [f"{name}: {found[key]}" for name, found in filters.items()
+                for key in ("flat_warning", "dark_warning") if key in found]
+    if report["astrometry"].get("warning"):
+        warnings.append(f"astrometry: {report['astrometry']['warning']}")
+    if report["calibration_match"]["not_checked"]:
+        warnings.append(f"not checked, no header: {', '.join(report['calibration_match']['not_checked'])}")
+    used = report["inputs"]
+    lights = {name: [frame["file"] for frame in found["frames"]] for name, found in filters.items()}
+    written = [str(Path(out) / Path(found["master"]).name) for found in filters.values()]
+    return {"inputs": {**{k: v for k, v in used.items() if k != "flats_taken"}, "lights": lights},
+            "flats": used["flats_taken"],
+            "excluded": report["excluded"], "warnings": warnings,
+            "reference_frame": report["reference_frame"],
+            **({"calibration_cache": report["calibration_cache"]} if "calibration_cache" in report else {}),
+            "outputs": [*written, str(pipeline.report_path(out, report["object"]))]}
+
+
 def _fail(args, code: str, message: str) -> int:
+    args.record["error"] = {"code": code, "message": message}
     print(f"{COMMAND}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}, allow_nan=False))

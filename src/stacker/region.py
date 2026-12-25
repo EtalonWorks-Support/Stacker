@@ -30,7 +30,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS, FITSFixedWarning
 
-from . import frames, register, stars, stopping
+from . import frames, history, register, stars, stopping
 from .names import COMMAND, REGION
 
 SIZE, SIZE_MIN, SIZE_MAX = 64, 16, 1024
@@ -505,7 +505,19 @@ def main(argv=None) -> int:
     parser.add_argument("--cutout", action="store_true", help="also write the pixels as FITS with their coordinates")
     parser.add_argument("--out", required=True, help="folder for the outputs")
     parser.add_argument("--json", action="store_true", help="print the result as one JSON object")
+    parser.add_argument("--project", help="the project folder whose history this goes in (default: the nearest "
+                                          "history in the output folder or above it, else a new one there)")
+    parser.add_argument("--note", action="append", metavar="TEXT", help="why this was done so, kept in the history")
     args = parser.parse_args(argv)
+    args.record = {}
+    with history.recorded(history.locate(args.out, args.project), REGION,
+                          sys.argv[1:] if argv is None else argv, args.note) as record:
+        args.record = record
+        record["exit"] = _run(args)
+    return record["exit"]
+
+
+def _run(args) -> int:
     try:
         with stopping.tidily():
             result = extract(args)
@@ -515,11 +527,14 @@ def main(argv=None) -> int:
         return _fail(args, "io", str(error))
     except Exception as error:  # noqa: BLE001 - --json answers with its one object whatever goes wrong
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
+    args.record.update(inputs={"image": result.get("image")}, outputs=[found["file"] if isinstance(found, dict) else found
+                       for key, found in result.items() if key in ("picture", "comparison", "cutout", "file")])
     print(json.dumps(result, allow_nan=False) if args.json else _summary(result))
     return 0
 
 
 def _fail(args, code: str, message: str) -> int:
+    args.record["error"] = {"code": code, "message": message}
     print(f"{REGION}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}))

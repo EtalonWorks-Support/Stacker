@@ -29,7 +29,7 @@ import numpy as np
 from astropy.io import fits
 from scipy import signal
 
-from . import __version__, pipeline, psfmatch, stars, stopping
+from . import __version__, history, pipeline, psfmatch, stars, stopping
 from .names import COMMAND, MATCH
 from .publishing import publish
 
@@ -571,7 +571,19 @@ def main(argv=None) -> int:
     parser.add_argument("--target", help="filter to match to (default: the widest stars)")
     parser.add_argument("--grid", default="auto", help=f"auto or 1 to {_MAX_GRID} kernels each way (default auto)")
     parser.add_argument("--json", action="store_true", help="print the match report as one JSON object")
+    parser.add_argument("--project", help="the project folder whose history this goes in (default: the nearest "
+                                          "history in the output folder or above it, else a new one there)")
+    parser.add_argument("--note", action="append", metavar="TEXT", help="why this was done so, kept in the history")
     args = parser.parse_args(argv)
+    args.record = {}
+    with history.recorded(history.locate(args.out, args.project), MATCH,
+                          sys.argv[1:] if argv is None else argv, args.note) as record:
+        args.record = record
+        record["exit"] = _run(args)
+    return record["exit"]
+
+
+def _run(args) -> int:
     try:
         with stopping.tidily():
             result = run(report=args.report, filters=args.filters, out=args.out, target=args.target, grid=args.grid)
@@ -581,11 +593,14 @@ def main(argv=None) -> int:
         return _fail(args, "io", str(error))
     except Exception as error:  # noqa: BLE001 - --json answers with its one object whatever goes wrong
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
+    args.record.update(inputs={"report": args.report, "filters": args.filters}, target=result["target"],
+                       warnings=[result["warning"]], outputs=[result["report"]])
     print(json.dumps({"status": "ok", **result}) if args.json else _summary(result))
     return 0
 
 
 def _fail(args, code: str, message: str) -> int:
+    args.record["error"] = {"code": code, "message": message}
     _say(message)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}))

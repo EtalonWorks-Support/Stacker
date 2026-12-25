@@ -24,7 +24,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from . import __version__, calibrate, frames, nights, pipeline, stopping
+from . import __version__, calibrate, frames, history, nights, pipeline, stopping
 from .names import COMMAND, MASTERS
 from .publishing import publish_all
 
@@ -152,7 +152,19 @@ def main(argv=None) -> int:
     parser.add_argument("--nightly-flats", action="store_true", help="one flat for each filter and night")
     parser.add_argument("--out", required=True, help="folder for the masters")
     parser.add_argument("--json", action="store_true", help="print one JSON object on standard output")
+    parser.add_argument("--project", help="the project folder whose history this goes in (default: the nearest "
+                                          "history in the output folder or above it, else a new one there)")
+    parser.add_argument("--note", action="append", metavar="TEXT", help="why this was done so, kept in the history")
     args = parser.parse_args(argv)
+    args.record = {}
+    with history.recorded(history.locate(args.out, args.project), MASTERS,
+                          sys.argv[1:] if argv is None else argv, args.note) as record:
+        args.record = record
+        record["exit"] = _run(args)
+    return record["exit"]
+
+
+def _run(args) -> int:
     try:
         with stopping.tidily():
             result = build(bias=[args.bias] if args.bias else None, darks=[args.darks] if args.darks else None,
@@ -166,12 +178,18 @@ def main(argv=None) -> int:
     except Exception as error:  # noqa: BLE001 - --json still answers with its one object
         traceback.print_exc()
         return _fail(args, "internal", f"{type(error).__name__}: {error}")
+    args.record.update(inputs={kind: [str(f.path) for f in frames.scan(source, imagetyp=kind.upper())]
+                               for kind, source in (("bias", [args.bias] if args.bias else []),
+                                                    ("dark", [args.darks] if args.darks else []),
+                                                    ("flat", args.flats or []))},
+                       masters=result["masters"], outputs=[m["file"] for m in result["masters"]])
     if args.json:
         print(json.dumps({"status": "ok", **result}))
     return 0
 
 
 def _fail(args, code: str, message: str) -> int:
+    args.record["error"] = {"code": code, "message": message}
     print(f"{MASTERS}: {message}", file=sys.stderr)
     if args.json:
         print(json.dumps({"status": "error", "code": code, "message": message}))

@@ -88,12 +88,12 @@ The rejection defaults were set on broadband data. Real narrowband sets have not
 
 Python 3.11 or later. From a clone of this repository:
 
-    git clone https://github.com/EtalonWorks-Support/SubExpert
-    cd SubExpert
+    git clone https://github.com/EtalonWorks-Support/Stacker
+    cd Stacker
     pip install .
 
 or `uv tool install .`. Without cloning:
-`uv tool install git+https://github.com/EtalonWorks-Support/SubExpert`. It needs NumPy, SciPy, Astropy and drizzle.
+`uv tool install git+https://github.com/EtalonWorks-Support/Stacker`. It needs NumPy, SciPy, Astropy and drizzle.
 
 ## Usage
 
@@ -517,7 +517,7 @@ result. It is a work in progress, as the tools are.
 
 ## Feedback, bugs and feature requests
 
-[Open a GitHub issue](https://github.com/EtalonWorks-Support/SubExpert/issues/new/choose): there is a short form for each.
+[Open a GitHub issue](https://github.com/EtalonWorks-Support/Stacker/issues/new/choose): there is a short form for each.
 
 ## Open source
 

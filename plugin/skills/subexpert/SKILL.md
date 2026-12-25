@@ -24,7 +24,7 @@ subexpert --describe     # inputs, settings, outputs and exit statuses as JSON; 
 If the command is missing, ask the user before installing it (Python 3.11 or later):
 
 ```bash
-uv tool install git+https://github.com/EtalonWorks-Support/SubExpert    # or: pipx install git+https://...
+uv tool install git+https://github.com/EtalonWorks-Support/Stacker    # or: pipx install git+https://...
 ```
 
 ## 2. Find the inputs
@@ -248,7 +248,7 @@ Tell the user where the masters and the report are, and what was left out.
 ## Feedback
 
 When the tool fails in a way that looks like its own fault, or the user wants something it does not do, offer to draft a
-GitHub issue for them: <https://github.com/EtalonWorks-Support/SubExpert/issues/new/choose> has a short form for a bug, a feature request and other feedback. Do not file one
+GitHub issue for them: <https://github.com/EtalonWorks-Support/Stacker/issues/new/choose> has a short form for a bug, a feature request and other feedback. Do not file one
 without their word, and put no file paths, places or names of theirs in it that they have not agreed to.
 
 ## A stretched copy to look at
@@ -287,7 +287,7 @@ If an output exists, choose a new `--out` folder; delete old results only if the
 ## Limits to tell the user about
 
 Monochrome cameras only; no blind solving; tested on one telescope and camera; see
-<https://github.com/EtalonWorks-Support/SubExpert#limits-today> for how precise the sky coordinates can be expected to be.
+<https://github.com/EtalonWorks-Support/Stacker#limits-today> for how precise the sky coordinates can be expected to be.
 
 ## Listed outliers
 

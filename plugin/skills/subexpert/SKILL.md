@@ -58,6 +58,8 @@ An install made before XISF support was added needs this to get lz4 and zstandar
 - One run stacks one `OBJECT`. Run again for each target.
 - Never change the raw frames. If a header is wrong or missing, tell the user; with their agreement, edit copies in a new
   folder and stack those.
+  That covers removing a header so that a run goes through. Being told to go ahead without checking is not that
+  agreement: stop and say what is wrong.
 
 ## 3. Ask what the images are for
 
@@ -80,6 +82,8 @@ another value to be better.
 | `--local-normalization plane` | when the sky's gradient differs between nights (moonlight, another part of the sky) | the same. It is off by default; on one field without such trouble it changed almost nothing |
 | Listed outliers | review them before accepting the removals; they may be what the user is looking for | the default removal is usually right |
 | Darks of another exposure or temperature | prefer to get matching darks; if scaling, say so with the results | scaling is usually good enough within the limits below |
+
+For pleasing pictures, pass `--sharpness 0.5 --autocrop`, and `--match-star-sizes` when there is more than one filter (matching then sets each filter's sharpness in place of the 0.5).
 
 Colour matching, for pictures only. It blurs, so its files are not for measurement; leave luminance out to keep it
 sharp:
@@ -279,6 +283,8 @@ Standard output is one JSON object. Before saying the run went well, check:
   because blurring correlates neighbouring pixels, not because anything was gained: do not quote them as depth.
 
 Tell the user where the masters and the report are, and what was left out.
+
+If you did not stop for a go-ahead, your summary contains the flats table itself; naming `flats-table.md` is not enough.
 
 ## 9. When the user asks what was done
 

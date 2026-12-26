@@ -18,7 +18,8 @@ star table; dry run; **show the user the flats table and wait for their go-ahead
 **Two things to do every time:**
 
 1. **Before stacking**, end your turn with the flats table (step 6) and the question whether to go ahead. Stack after
-   the user answers. This holds also when there is only one possible choice.
+   the user answers. This holds also when there is only one possible choice. (Told to go ahead without checking, or
+   nobody there to ask: save the table and carry on, as step 6 says.)
 2. **When the user asks what was done**, run `subexpert-history PROJECT` first and answer from what it prints.
 
 ## 1. Get the tool
@@ -228,13 +229,17 @@ whole when it is not. A run can leave out more frames than the dry run knew of (
 
 **Then stop.** End your turn with the tables, those notes, the settings you will use, and "Shall I stack with these?"
 (with the question of step 3 too, if it is still open). The user checks the flats now, while a change costs nothing;
-after the run a change means stacking again. Do not start the run in the same turn. Only where the user has already
-said to stack without checking with them, or cannot be asked (a scheduled or batch job), write the tables and carry on.
+after the run a change means stacking again. Do not start the run in the same turn.
+
+**Where the user has already said to go ahead without checking with them, or cannot be asked** (a scheduled or batch
+job), do not stop. Save the tables and notes as `flats-table.md` in the project folder before the run command, then
+run, and give the same tables again in your summary of the result. The file is what shows the user afterwards which
+flats you meant to use before you used them.
 
 ## 7. Run
 
-Run once the user has seen the flats table and said to go ahead, with the same `--flats-for` flags as the dry run it
-came from.
+Run once the user has seen the flats table and said to go ahead (or, where step 6 says not to stop, once
+`flats-table.md` is saved), with the same `--flats-for` flags as the dry run it came from.
 
 ```bash
 subexpert --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \

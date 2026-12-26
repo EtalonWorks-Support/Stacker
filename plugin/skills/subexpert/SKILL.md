@@ -13,7 +13,13 @@ files and a JSON report. Stacking itself makes no network call and overwrites no
 > the tool.
 
 Work in this order: get the tool; find the frames; **ask what the images are for**; get the calibration masters; get a
-star table; dry run; run; read the result.
+star table; dry run; **show the user the flats table and wait for their go-ahead**; run; read the result.
+
+**Two things to do every time:**
+
+1. **Before stacking**, end your turn with the flats table (step 6) and the question whether to go ahead. Stack after
+   the user answers. This holds also when there is only one possible choice.
+2. **When the user asks what was done**, run `subexpert-history PROJECT` first and answer from what it prints.
 
 ## 1. Get the tool
 
@@ -192,9 +198,11 @@ temperatures has been tested only on simulated darks. Do not say scaling would r
  It does not look at pixels, so it cannot say whether frames will
 register or the field will solve.
 
-### Choose the flats and show them
+### Choose the flats and show them, before stacking
 
-Before stacking, choose the flats of every range of lights and show the user the choice. Flats are often combined or
+This is a step of its own, finished before the run command: choose the flats of every range of lights, then write the
+table below in a message to the user. A table given with the results comes too late, because the user can no longer
+change the choice without stacking again. Flats are often combined or
 taken on another night, so a light need not have flats of its own night.
 
 The dry run's `flat_sets` lists what there is, and each filter's `light_ranges` what would be taken. Judge a set by:
@@ -208,7 +216,7 @@ The dry run's `flat_sets` lists what there is, and each filter's `light_ranges` 
   between.
 
 Give your choice with `--flats-for NIGHT=SET` for each night that should not take the default, run the dry run again,
-and show one table for each filter, made from that dry run's `light_ranges`:
+and make one table for each filter from that dry run's `light_ranges`:
 
 | Lights (first to last file) | Dates | Count | Flats (first to last file) | Flat date | Count |
 |---|---|---|---|---|---|
@@ -216,10 +224,17 @@ and show one table for each filter, made from that dry run's `light_ranges`:
 One row for each night of lights (nights in a row that take the same flats may share one), and one for each set of
 flats it takes. Under the table, list every range's `not_taken` files and `missing_numbers`, so that no range reads as
 whole when it is not. A run can leave out more frames than the dry run knew of (no registration, `max_fwhm`,
-`min_weight`): afterwards, check `excluded` and the report's `light_ranges`, and give the table again if it changed. Say why you chose each set, and what you could not tell. If more than one choice is reasonable,
-ask before stacking; otherwise carry on, and keep the same `--flats-for` flags for the run.
+`min_weight`): afterwards, check `excluded` and the report's `light_ranges`, and give the table again if it changed. Say why you chose each set, and what you could not tell.
+
+**Then stop.** End your turn with the tables, those notes, the settings you will use, and "Shall I stack with these?"
+(with the question of step 3 too, if it is still open). The user checks the flats now, while a change costs nothing;
+after the run a change means stacking again. Do not start the run in the same turn. Only where the user has already
+said to stack without checking with them, or cannot be asked (a scheduled or batch job), write the tables and carry on.
 
 ## 7. Run
+
+Run once the user has seen the flats table and said to go ahead, with the same `--flats-for` flags as the dry run it
+came from.
 
 ```bash
 subexpert --lights LIGHTS --object "NAME" --flats FLATS --darks DARKS --bias BIAS \
@@ -259,6 +274,19 @@ Standard output is one JSON object. Before saying the run went well, check:
   because blurring correlates neighbouring pixels, not because anything was gained: do not quote them as depth.
 
 Tell the user where the masters and the report are, and what was left out.
+
+## 9. When the user asks what was done
+
+Run the history first, even when you did the work yourself a moment ago, and answer from what it prints:
+
+```bash
+subexpert-history PROJECT            # every command, its settings, frames left out, warnings and notes
+subexpert-history PROJECT --show ID  # one entry in full, for a detail the list does not show
+```
+
+It is the record of what ran. Your memory of the session does not hold earlier sessions, and can differ from what the
+tool did (frames it left out, settings at their defaults). Say which parts of your answer are not in the history, such
+as your reasons where no note was kept.
 
 ## Feedback
 

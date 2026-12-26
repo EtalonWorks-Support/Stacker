@@ -131,6 +131,10 @@ def _text(entry: dict) -> str:
         nights = ", ".join(f"{night} with {len(paths)} flats" for night, paths in flats.get(name, {}).items())
         lines.append(f"  {name}: {len(found)} lights" + (f"; {nights}" if nights else ""))
     lines += [f"  left out: {Path(e['file']).name}: {e['reason']}" for e in entry.get("excluded", [])]
+    for name, frames in entry.get("alignment_residual_px", {}).items():
+        others = [v for file, v in frames.items() if file != entry.get("reference_frame")]  # it fits itself exactly
+        if others:
+            lines.append(f"  {name} alignment residual: {min(others):.2f} to {max(others):.2f} px")
     if "calibration_dates" in entry:
         lines += dated(entry["calibration_dates"])
     changed = entry.get("changed_settings")

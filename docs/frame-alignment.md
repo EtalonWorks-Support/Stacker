@@ -62,7 +62,9 @@ With `--drizzle`, the drizzled master is built from the frames' own pixels using
 
 A frame is left out if it or the reference has too few stars, if fewer than 10 stars can be matched, or if the matched stars remain more than 1 pixel apart on average (root mean square). The report lists each such frame under `excluded` with the reason. A filter needs at least three frames that match, or the run stops.
 
-For the frames that are used, the report records each fit as a 3 by 3 matrix (`transform`) that takes reference pixel positions to frame pixel positions.
+For the frames that are used, the report records each fit as a 3 by 3 matrix (`transform`) that takes reference pixel positions to frame pixel positions, and its leftover error (`residual_px`): the root mean square distance, in pixels, between the matched stars after the fit. The project history keeps the same figure for every frame, and `subexpert-history` shows the range for each filter. The reference frame is fitted to itself, so its figure is 0 and it is left out of the range.
+
+Most of this figure is usually the uncertainty of each star's measured centre, not a poor fit, so a frame of faint or bloated stars reads higher. Compare frames of the same filter. The figure changes no weight, limit or rejection.
 
 ## 7. Where plate solving comes in
 
@@ -70,9 +72,8 @@ Plate solving does **not** align the frames. It is used once, on the reference f
 
 ## Limits
 
-- **Curved distortion is not corrected between frames.** A projective fit keeps straight lines straight. Optical distortion curves them. It largely cancels when two frames point almost the same way, but less so after a large dither, a change of framing between nights or a meridian flip. Stars near the corners can then be matched less well than stars near the centre.
+- **Curved distortion is not corrected between frames.** A projective fit keeps straight lines straight. Optical distortion curves them. It largely cancels when two frames point almost the same way, but less so after a large dither, a change of framing between nights or a meridian flip. Stars near the corners can then be matched less well than stars near the centre. We measured this on five targets taken with one telescope and camera: the error that a curved correction could have removed widened stars by less than 0.1 % in every part of the frame, so none is applied. Another telescope, a wider field or a much larger change of framing may behave differently.
 - **The 1 pixel limit is an average** over the matched stars. It does not promise that every corner fits that well.
-- **The report does not yet give each frame's leftover error.**
 - **The masters keep the reference frame's distortion.** Distortion terms in the header describe it; the pixels are not straightened.
 - Every light needs an `ANGLE` header, and all frames in a run must be the same size.
 - SubExpert has been tested on one telescope and camera only.

@@ -1050,7 +1050,7 @@ def run(*, lights, obj: str, flats, darks, bias, catalogue, out, settings: Setti
                      "dark_factor": 1.0 if frame.dark_factor is None else round(frame.dark_factor, 4),
                      "dark_factor_from": _factor_from(frame)}
                     if settings.scale_darks else {}),
-                 "transform": transform.matrix.tolist(),
+                 "transform": transform.matrix.tolist(), "residual_px": round(transform.rms, 3),
                  "rejected_fraction": float(r), "trails": found_here}
                 for (frame, transform), w, number, r, found_here in zip(registered, result.weights, numbers, result.rejected,
                                                               trail_records)],

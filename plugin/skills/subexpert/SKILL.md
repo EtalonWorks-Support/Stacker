@@ -235,7 +235,7 @@ in step 3:
   that set.) `trails_passing` often fails a trail that is gone, because stars and
   structure lie along it: look at one or two with `subexpert-region` rather than rerunning to make them pass.
 - Leave the rejection settings at their defaults unless the user asks; `--describe` lists them all.
-- Each frame's `fwhm_px`, `eccentricity` and `relative_snr` are in the report. To leave bad frames out, set
+- Each frame's `fwhm_px`, `eccentricity`, `relative_snr` and alignment `residual_px` are in the report. To leave bad frames out, set
   `--max-fwhm` or `--max-eccentricity`; `excluded` then says which and why.
 - Undersampled stars (under 3 px wide) with 15 or more dithered frames may gain a little from drizzle: read
   `drizzle_advice` in the summary, and rerun with `--drizzle auto` (or a scale) if it advises more than 1.

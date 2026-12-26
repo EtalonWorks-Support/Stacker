@@ -260,6 +260,8 @@ def _done(report: dict, out) -> dict:
             "excluded": report["excluded"], "warnings": warnings,
             "calibration_dates": report["calibration_dates"],
             "reference_frame": report["reference_frame"],
+            "alignment_residual_px": {name: {frame["file"]: frame["residual_px"] for frame in found["frames"]}
+                                      for name, found in filters.items()},
             **({"calibration_cache": report["calibration_cache"]} if "calibration_cache" in report else {}),
             "outputs": [*written, str(pipeline.report_path(out, report["object"]))]}
 
